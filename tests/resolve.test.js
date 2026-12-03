@@ -121,7 +121,17 @@ test('a hub or a project folder in the vault makes it a project', () => {
   fs.mkdirSync(at('notes-only'), { recursive: true });
   fs.mkdirSync(at('cards-only'), { recursive: true });
   fs.mkdirSync(join(vault, '20_Projects', 'cards-only', 'Tasks'), { recursive: true });
+  fs.writeFileSync(join(vault, '20_Projects', 'cards-only', 'Tasks', 'One.md'), '---\ntype: task\n---\n# One\n');
   fs.writeFileSync(join(vault, '20_Projects', 'notes-only.md'), '---\ntype: project\n---\n# notes-only\n');
   assert.equal(projectFor(c, 'w', at('notes-only', 'a.md')), 'notes-only');
   assert.equal(projectFor(c, 'w', at('cards-only', 'a.md')), 'cards-only');
+});
+
+test('an empty project folder left in the vault does not make a project', () => {
+  const { cfg: c, at, vault } = routing();
+  fs.mkdirSync(at('trunk', 'src'), { recursive: true });
+  fs.mkdirSync(join(vault, '20_Projects', 'trunk', 'Tasks'), { recursive: true });
+  assert.equal(projectFor(c, 'w', at('trunk', 'src')), null);
+  fs.writeFileSync(join(vault, '20_Projects', 'trunk', 'Tasks', 'Card.md'), '---\ntype: task\n---\n# Card\n');
+  assert.equal(projectFor(c, 'w', at('trunk', 'src')), 'trunk');
 });

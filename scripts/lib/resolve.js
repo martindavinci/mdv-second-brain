@@ -37,9 +37,20 @@ function subdirs(dir) {
   }
 }
 
+// A folder holding at least one note, at any depth (an emptied folder left behind is not a project).
+function hasNote(dir) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.some((e) => (e.isDirectory() ? hasNote(path.join(dir, e.name)) : e.name.endsWith('.md')));
+}
+
 // The cwd's project: its first folder under the mapped one, when that folder is a project — a hub or a project folder
-// in the vault, a repo, or a folder of repos. Any other folder (a `src/` or `trunk/` of a workspace that is one repo)
-// is the workspace root.
+// with notes in the vault, a repo, or a folder of repos. Any other folder (a `src/` or `trunk/` of a workspace that is
+// one repo) is the workspace root.
 function projectFor(cfg, name, absPath) {
   const seg = projectCandidate(cfg, name, absPath);
   if (!seg) return null;
@@ -47,7 +58,7 @@ function projectFor(cfg, name, absPath) {
   const dir = path.join(r.mappedDir, seg);
   const vault = vaultPathFor(cfg, name);
   const { findHub } = require('./projects');
-  if (findHub(vault, seg) || fs.existsSync(path.join(vault, '20_Projects', seg))) return seg;
+  if (findHub(vault, seg) || hasNote(path.join(vault, '20_Projects', seg))) return seg;
   if (isRepo(dir) || subdirs(dir).some(isRepo)) return seg;
   return null;
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0 — 2026-12-03
+
+- **Planned work becomes cards**: the skill, the vault's WORKFLOW and the session context tell the agent to turn every item the user plans, lists or asks for later into a task card right away, not only a line in a note or the checkpoint. At the end of a task it runs `brain attention` and puts open questions in the reply's last lines; its one line about the brain may say what changed (`brain: +3 cards, daily 2026-12-03`); a post mortem is always a new `brain postmortem add`, never appended to an older one. Existing vaults keep their WORKFLOW.md.
+- **One daily per day**: every checkpoint writes to today's daily, also in a session resumed or compacted days after it started; the session's first section of a new day starts with `- continued from [[<previous day>]]`. The session-start context and the Stop reminder name today's file.
+- **`--help` everywhere**: `brain help` lists the commands, `brain <command> [<sub>] --help` (or `-h`) prints its usage and flags and runs nothing; a group without a known subcommand (`brain task`) lists its subcommands. A flag the command does not take is now an error (exit 2) instead of being ignored, so `task add "x" --help` no longer creates a card "x".
+- **`task|issue|feature add --dry-run`**: prints where the note would go (project or workspace root) and its file name, writes nothing.
+- **Titles kept**: a title keeps its `:` and `/`; only the file name drops what a file or a link cannot hold, and a `/` becomes `-` instead of disappearing. The note's heading and `title:` hold the original, the card shows it as `[[file name|title]]`, and `add` prints `name: … (title kept: …)`. Notes made before are still found by their original title.
+- **Routing**: the cwd's first folder is a project only when it is a repo (`.git`, `.svn`, `.hg`), holds repos, or already has a hub or a folder in `20_Projects/`. Any other folder (the `src/` or `trunk/` of a workspace that is one repo) no longer becomes a project of its own: cards go to the workspace root and `add` prints a line suggesting `--project`. Workspaces whose folders are repos behave as before.
+
 ## 0.9.1 — 2026-11-23
 
 - The attention feed: every item except a question carries its own "Snooze until tomorrow" command to copy, so an app reading the feed can offer it without knowing the tool behind it.

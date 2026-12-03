@@ -111,7 +111,7 @@ A folder full of repos? `/brain bootstrap` gives each git repo directly under th
 - `git.identity`: the commit identity of that workspace, found at activation — the folder's repo, a `.gitconfig` in the folder or above it, the repos inside it, or the author of the latest commit there; the global identity is never stored. It is passed to each commit (`git -c`), so shared repos never collect identities; in `host` mode a repo with its own identity keeps it.
 - `git.config`: local git settings written into the vault's own repo (`per-workspace` only), so commits you make there by hand match. Global git config is never changed.
 - `language: auto`: the vault language is fixed from your chat language at activation.
-- `paths`: one workspace can span several folders, also on different drives (`brain workspace map <dir> <ws>`); each project is the first subfolder of the mapped folder it sits in. A configuration kept in a folder (`--config-here`) is only found from inside that folder, so a workspace spanning folders belongs in the global configuration.
+- `paths`: one workspace can span several folders, also on different drives (`brain workspace map <dir> <ws>`); each project is the first subfolder of the mapped folder it sits in, when that subfolder is a repo (`.git`, `.svn`, `.hg`), holds repos, or already has a hub or a folder in `20_Projects/`; any other subfolder (the `src/` or `trunk/` of a workspace that is one repo) is the workspace root, and `task add` says so. A configuration kept in a folder (`--config-here`) is only found from inside that folder, so a workspace spanning folders belongs in the global configuration.
 - `attention`: optional. `outputs` lists folders where the attention queue is exported as `brain-<workspace>.json` (format in [`docs/feed-format.md`](docs/feed-format.md)); the folder must exist. `remoteTtlHours`: how often, at most, GitHub and the remotes are asked (default 6).
 - Only the values that differ from the defaults are saved, so new defaults reach you on update.
 
@@ -121,7 +121,7 @@ A folder full of repos? `/brain bootstrap` gives each git repo directly under th
 Home.md  AGENTS.md  WORKFLOW.md  TOOLS.md  DECISIONS.md  MEMORY.md
 00_Inbox/
   Plan.md  Bugs.md  Features.md  Ideas.md      board, generated indexes, undecided ideas
-  Daily/YYYY-MM-DD.md                          one section per session
+  Daily/YYYY-MM-DD.md                          one section per session and day
   <project>/                                   only for a project you split off
 10_Notes/
   Features/  Tasks/  Issues/                   work without a project
@@ -170,9 +170,10 @@ After each turn the Stop hook starts `brain attention --refresh` in the backgrou
 
 | Command | What it does |
 |---|---|
+| `brain help` · `brain <command> [<sub>] --help` | the commands; one command's usage and flags (also `-h`). A flag a command does not take is an error |
 | `brain init [<ws>] [--quick] [--here] [--config-here] [--path] [--vault] [--git-mode] [--identity] [--language]` | activate a folder; `--here` = project mode; `--config-here` = configuration kept in the folder; `--plan` prints what the guided questions need |
 | `brain attach <ws>` / `brain detach` | turn the brain on or off for the current chat only |
-| `brain task add "<Name>" [--project] [--feature] [--status]` | new task note + card (same subcommands for `issue`) |
+| `brain task add "<Name>" [--project] [--feature] [--status] [--dry-run]` | new task note + card (same subcommands for `issue`); the title is kept as written, the file name drops what a file cannot hold (`/` → `-`) |
 | `brain task list` · `show` · `move` · `block` · `unblock` · `done` · `discard` · `delete --yes` · `sync` | manage tasks and issues |
 | `brain feature add "<Name>"` · `brain project add <p>` · `brain postmortem add "<title>"` | create notes from the templates |
 | `brain idea add` · `list` · `promote <id> --to "<Name>"` · `discard <id>` | ideas |

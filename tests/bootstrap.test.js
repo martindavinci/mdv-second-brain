@@ -231,3 +231,16 @@ test('bootstrap proposes decision-shaped commits as decisions, once, and never r
   const later = (await w.brain('--json', 'bootstrap', '--dry-run')).json();
   assert.deepEqual(later.decisions.filter((d) => d.project === 'app').map((d) => d.hash), [it, rep]);
 });
+
+test('bootstrap skips an Obsidian vault repo unless it has a hub', () => {
+  const { makeVault } = require('./helpers');
+  const repos = require('../scripts/lib/repos');
+  const { cfg, code, vault: v } = makeVault();
+  fs.mkdirSync(join(code, 'app', '.git'), { recursive: true });
+  fs.mkdirSync(join(code, 'notes', '.git'), { recursive: true });
+  fs.mkdirSync(join(code, 'notes', '.obsidian'), { recursive: true });
+  const reasons = () => Object.fromEntries(repos.discover(cfg, 'w', v).map((r) => [r.folder, r.reason]));
+  assert.deepEqual(reasons(), { app: null, notes: 'vault' });
+  write(join(v, '20_Projects', 'notes.md'), '---\ntype: project\n---\n# notes\n');
+  assert.deepEqual(reasons(), { app: null, notes: null });
+});

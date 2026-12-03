@@ -27,7 +27,9 @@ function resolveWorkspace(cfg, absPath) {
 }
 
 const REPO_MARKERS = ['.git', '.svn', '.hg'];
-const isRepo = (dir) => REPO_MARKERS.some((m) => fs.existsSync(path.join(dir, m)));
+// An Obsidian vault (a `.obsidian` folder at its root) is notes, never a project of its own, even when it is a repo.
+const isVault = (dir) => fs.existsSync(path.join(dir, '.obsidian'));
+const isRepo = (dir) => REPO_MARKERS.some((m) => fs.existsSync(path.join(dir, m))) && !isVault(dir);
 
 function subdirs(dir) {
   try {
@@ -92,4 +94,4 @@ function relatedCandidates(mappedDir, project) {
   return names.filter((n) => n !== project && (suffixed(n, project) || suffixed(project, n))).sort();
 }
 
-module.exports = { resolveWorkspace, projectFor, projectCandidate, relatedCandidates };
+module.exports = { resolveWorkspace, projectFor, projectCandidate, relatedCandidates, isVault };

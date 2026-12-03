@@ -135,3 +135,16 @@ test('an empty project folder left in the vault does not make a project', () => 
   fs.writeFileSync(join(vault, '20_Projects', 'trunk', 'Tasks', 'Card.md'), '---\ntype: task\n---\n# Card\n');
   assert.equal(projectFor(c, 'w', at('trunk', 'src')), 'trunk');
 });
+
+test('an Obsidian vault folder is not a project unless it has a hub', () => {
+  const { cfg: c, at, vault } = routing();
+  fs.mkdirSync(at('notes', '.git'), { recursive: true });
+  fs.mkdirSync(at('notes', '.obsidian'), { recursive: true });
+  fs.mkdirSync(at('group', 'my-vault', '.git'), { recursive: true });
+  fs.mkdirSync(at('group', 'my-vault', '.obsidian'), { recursive: true });
+  assert.equal(projectFor(c, 'w', at('notes', 'a.md')), null);
+  assert.equal(projectFor(c, 'w', at('group', 'x.md')), null);
+  fs.mkdirSync(join(vault, '20_Projects'), { recursive: true });
+  fs.writeFileSync(join(vault, '20_Projects', 'notes.md'), '---\ntype: project\n---\n# notes\n');
+  assert.equal(projectFor(c, 'w', at('notes', 'a.md')), 'notes');
+});

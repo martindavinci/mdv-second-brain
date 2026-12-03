@@ -49,10 +49,10 @@ test('duplicate name in another folder is refused', () => {
 });
 
 test('noteName strips illegal characters and refuses empty titles', () => {
-  assert.equal(tasks.noteName('  C++/Server:  fix? '), 'C++Server fix');
+  assert.equal(tasks.noteName('  C++/Server:  fix? '), 'C++-Server fix');
   assert.equal(tasks.noteName('Perché #2'), 'Perché 2');
   assert.equal(tasks.noteName('x'.repeat(150)).length, 100);
-  assert.throws(() => tasks.noteName(' /:? '), /empty-title/);
+  assert.throws(() => tasks.noteName(' :? '), /empty-title/);
 });
 
 test('board wins: dragged card updates status and completed_at', () => {
@@ -233,4 +233,46 @@ test('cli writes are stamped per session only', () => {
   assert.equal(state.cliLastWrite(v, 'other'), null);
   state.markCliWrite(v, undefined);
   assert.deepEqual(fs.readdirSync(join(v, '.brain', 'state')), ['abc.cli']);
+});
+
+test('title keeps colon and slash, file name is sanitized', () => {
+  const { ctx, vault: v, board } = makeVault();
+  const r = tasks.addItem(ctx, 'task', { title: 'Docs: setup/install' });
+  assert.equal(r.file, join(v, '10_Notes', 'Tasks', 'Docs setup-install.md'));
+  assert.equal(r.title, 'Docs: setup/install');
+  assert.match(read(r.file), /\n# Docs: setup\/install\n/);
+  assert.equal(fm(r.file).title, 'Docs: setup/install');
+  assert.match(read(board), /\[\[Docs setup-install\|Docs: setup\/install\]\]/);
+});
+
+test('plain titles get no title key and a plain card', () => {
+  const { ctx, board } = makeVault();
+  const r = tasks.addItem(ctx, 'task', { title: 'Alpha' });
+  assert.equal(fm(r.file).title, undefined);
+  assert.match(read(board), /- \[ \] \[\[Alpha\]\]\n/);
+});
+
+test('0.9 notes are still found by their original title', () => {
+  const { ctx, vault: v } = makeVault();
+  write(join(v, '10_Notes', 'Tasks', 'Docs setupinstall.md'), '---\ntype: task\nstatus: todo\n---\n# Docs setupinstall\n');
+  assert.equal(tasks.findNote(v, 'Docs: setup/install'), join(v, '10_Notes', 'Tasks', 'Docs setupinstall.md'));
+  assert.equal(tasks.moveItem(ctx, 'Docs: setup/install', 'in-progress').name, 'Docs setupinstall');
+});
+
+test('feature link uses the existing note name', () => {
+  const { ctx, vault: v } = makeVault();
+  write(join(v, '10_Notes', 'Features', 'API v1v2.md'), '---\ntype: feature\nlifecycle: proposed\n---\n# API v1v2\n');
+  const r = tasks.addItem(ctx, 'task', { title: 'T', feature: 'API v1/v2' });
+  assert.equal(fm(r.file).feature, '[[API v1v2]]');
+});
+
+test('board sync note keeps the card text as title', () => {
+  const { ctx, vault: v, board } = makeVault();
+  tasks.addItem(ctx, 'task', { title: 'Alpha' });
+  write(board, read(board).replace('- [ ] [[Alpha]]', '- [ ] [[Alpha]]\n- [ ] Docs: a/b'));
+  tasks.syncFromBoard(ctx);
+  const file = join(v, '10_Notes', 'Tasks', 'Docs a-b.md');
+  assert.equal(fm(file).title, 'Docs: a/b');
+  assert.match(read(file), /\n# Docs: a\/b\n/);
+  assert.match(read(board), /\[\[Docs a-b\|Docs: a\/b\]\]/);
 });

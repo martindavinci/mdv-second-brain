@@ -121,7 +121,8 @@ function cmdItems(env, kind, sub, args) {
       const r = kind === 'feature'
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
         : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo' });
-      return out(env, { name: r.name, file: r.file }, `${kind} added: ${r.name} → ${rel(ctx, r.file)}`);
+      const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (title kept: ${r.title})` : '';
+      return out(env, { name: r.name, title: r.title, file: r.file }, `${kind} added: ${r.name} → ${rel(ctx, r.file)}${kept}`);
     }
     case 'list': {
       if (kind === 'feature') throw new CliError(2, 'use: brain search <text> --type feature');

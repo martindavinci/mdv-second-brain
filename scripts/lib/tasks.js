@@ -7,7 +7,7 @@ const frontmatter = require('./frontmatter');
 const templates = require('./templates');
 const git = require('./git');
 const state = require('./state');
-const { noteName, projectName, unwrapLink, ymd, parseYmd } = require('./names');
+const { noteName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd } = require('./names');
 
 const KINDS = { task: 'Tasks', issue: 'Issues', feature: 'Features' };
 const ITEM_KINDS = ['task', 'issue'];
@@ -52,8 +52,20 @@ function scanNotes(vault) {
   return map;
 }
 
+// A name or a title → the note's file: as typed, then as a file name, then as 0.9 named it (slashes dropped).
+function lookup(idx, name) {
+  const keys = [String(name)];
+  for (const f of [noteName, legacyNoteName]) {
+    try {
+      keys.push(f(name));
+    } catch {}
+  }
+  for (const k of keys) if (idx.has(lower(k))) return idx.get(lower(k));
+  return null;
+}
+
 function findNote(vault, name) {
-  return scanNotes(vault).get(lower(String(name))) || null;
+  return lookup(scanNotes(vault), name);
 }
 
 // Files in every Tasks/ and Issues/ folder (10_Notes and each project).
@@ -93,11 +105,8 @@ function writeNote(ctx, file, note) {
 function resolveLink(idx, link) {
   const base = link.split('/').pop();
   for (const c of [link, base]) {
-    if (idx.has(lower(c))) return idx.get(lower(c));
-    try {
-      const n = noteName(c);
-      if (idx.has(lower(n))) return idx.get(lower(n));
-    } catch {}
+    const file = lookup(idx, c);
+    if (file) return file;
   }
   return null;
 }
@@ -124,16 +133,23 @@ function nameTaken(name, file) {
   return e;
 }
 
-function createNote(ctx, kind, { name, project, feature, status, lifecycle }) {
+// The card text of a note: its name, with the title as alias when they differ.
+const cardLink = (name, title) => (title && title !== name ? `[[${name}|${title}]]` : `[[${name}]]`);
+
+function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
   const day = today(ctx);
   const data = { type: kind };
+  if (title !== name) data.title = title;
   if (kind === 'feature') data.lifecycle = lifecycle || 'proposed';
   else Object.assign(data, { status, completed_at: status === 'completed' || status === 'discarded' ? day : '', blocked: false });
-  if (feature) data.feature = `[[${noteName(feature)}]]`;
+  if (feature) {
+    const existing = findNote(ctx.vault, feature);
+    data.feature = `[[${existing ? nameOf(existing) : noteName(feature)}]]`;
+  }
   if (project) data.project = `[[${projectName(project)}]]`;
   Object.assign(data, { created: day, updated: day });
-  const body = templates.fill(templates.load(ctx.lang, `${kind}.md`), { title: name, date: day });
+  const body = templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // 'wx': never replace a note that already exists
   fs.writeFileSync(file, frontmatter.stringify(data, body), { flag: 'wx' });
@@ -200,13 +216,18 @@ function syncFromBoard(ctx) {
           continue;
         }
         if (name && !file) name = name.split('/').pop();
+        let title = null;
         if (!name) {
+          try {
+            title = titleText(card.text);
+          } catch {}
           try {
             name = noteName(card.text);
           } catch {
             continue;
           }
-          file = idx.get(lower(name));
+          // a note made from this text before 0.10 (slashes dropped) is the same note
+          file = lookup(idx, card.text);
           if (file && !ITEM_KINDS.includes(kindOf(file, readNote(file).data))) {
             name = `${name} (task)`;
             file = idx.get(lower(name)) || null;
@@ -226,7 +247,7 @@ function syncFromBoard(ctx) {
           } catch {
             continue;
           }
-          file = createNote(ctx, 'task', { name: clean, project: pb.project, status });
+          file = createNote(ctx, 'task', { name: clean, title: title || clean, project: pb.project, status });
           idx.set(lower(nameOf(file)), file);
           res.notesCreated++;
         }
@@ -235,7 +256,7 @@ function syncFromBoard(ctx) {
         if (note.data.status !== status) res.statusChanged++;
         if (applyStatus(ctx, note, status)) writeNote(ctx, file, note);
         // point the card at the note's real name, keeping any alias or text after the link
-        const text = card.link ? card.text.replace(/\[\[[^\]|#]+/, `[[${canon}`) : `[[${canon}]]`;
+        const text = card.link ? card.text.replace(/\[\[[^\]|#]+/, `[[${canon}`) : cardLink(canon, title);
         lane.lines[card.index] = board.cardLine({ checked: status === 'completed', text });
         seen.add(lower(canon));
         const project = projectOfNote(file, note.data);
@@ -277,23 +298,25 @@ function addItem(ctx, kind, { title, project, feature, status = 'todo' }) {
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
   syncFromBoard(ctx);
   const name = noteName(title);
+  const text = titleText(title);
   const existing = findNote(ctx.vault, name);
   if (existing) throw nameTaken(name, existing);
-  const file = createNote(ctx, kind, { name, project, feature, status });
+  const file = createNote(ctx, kind, { name, title: text, project, feature, status });
   const list = openBoards(ctx);
-  board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: `[[${name}]]` });
+  board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardLink(name, text) });
   saveBoards(list);
   afterWrite(ctx);
-  return { name, file };
+  return { name, file, title: text };
 }
 
 function addFeature(ctx, { title, project, lifecycle = 'proposed' }) {
   const name = noteName(title);
+  const text = titleText(title);
   const existing = findNote(ctx.vault, name);
   if (existing) throw nameTaken(name, existing);
-  const file = createNote(ctx, 'feature', { name, project, lifecycle });
+  const file = createNote(ctx, 'feature', { name, title: text, project, lifecycle });
   afterWrite(ctx);
-  return { name, file };
+  return { name, file, title: text };
 }
 
 function addProjectHub(ctx, raw, { summary } = {}) {
@@ -319,7 +342,7 @@ function addPostmortem(ctx, { title, project }) {
   const file = path.join(dir, `${name}.md`);
   const data = { type: 'postmortem', ...(project ? { project: `[[${projectName(project)}]]` } : {}), created: day, updated: day };
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file, frontmatter.stringify(data, templates.fill(templates.load(ctx.lang, 'postmortem.md'), { title: noteName(title) })));
+  fs.writeFileSync(file, frontmatter.stringify(data, templates.fill(templates.load(ctx.lang, 'postmortem.md'), { title: titleText(title) })));
   afterWrite(ctx);
   return { name, file };
 }

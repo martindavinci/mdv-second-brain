@@ -139,3 +139,10 @@ test('cli postmortem add writes the dated note in the project folder', async () 
   assert.ok(f, fs.readdirSync(dir).join(','));
   assert.match(read(join(dir, f)), /type: postmortem[\s\S]*# Lost uploads[\s\S]*## Lessons/);
 });
+
+test('cli add prints the kept title', async () => {
+  const { cfgFile, code } = makeVault();
+  const o = io();
+  assert.equal(await main(['--config', cfgFile, 'task', 'add', 'Docs: x/y'], { cwd: code, ...o }), 0);
+  assert.match(o.text(), /name: Docs x-y \(title kept: Docs: x\/y\)/);
+});

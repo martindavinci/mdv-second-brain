@@ -26,7 +26,34 @@ function resolveWorkspace(cfg, absPath) {
   return best || { status: 'unmapped' };
 }
 
+const REPO_MARKERS = ['.git', '.svn', '.hg'];
+const isRepo = (dir) => REPO_MARKERS.some((m) => fs.existsSync(path.join(dir, m)));
+
+function subdirs(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => path.join(dir, e.name));
+  } catch {
+    return [];
+  }
+}
+
+// The cwd's project: its first folder under the mapped one, when that folder is a project — a hub or a project folder
+// in the vault, a repo, or a folder of repos. Any other folder (a `src/` or `trunk/` of a workspace that is one repo)
+// is the workspace root.
 function projectFor(cfg, name, absPath) {
+  const seg = projectCandidate(cfg, name, absPath);
+  if (!seg) return null;
+  const r = resolveWorkspace(cfg, absPath);
+  const dir = path.join(r.mappedDir, seg);
+  const vault = vaultPathFor(cfg, name);
+  const { findHub } = require('./projects');
+  if (findHub(vault, seg) || fs.existsSync(path.join(vault, '20_Projects', seg))) return seg;
+  if (isRepo(dir) || subdirs(dir).some(isRepo)) return seg;
+  return null;
+}
+
+// The first folder under the mapped one, project or not (only to name it in a warning).
+function projectCandidate(cfg, name, absPath) {
   // project mode: the folder is the project, its subfolders are not
   if (cfg.local) return null;
   const r = resolveWorkspace(cfg, absPath);
@@ -54,4 +81,4 @@ function relatedCandidates(mappedDir, project) {
   return names.filter((n) => n !== project && (suffixed(n, project) || suffixed(project, n))).sort();
 }
 
-module.exports = { resolveWorkspace, projectFor, relatedCandidates };
+module.exports = { resolveWorkspace, projectFor, projectCandidate, relatedCandidates };

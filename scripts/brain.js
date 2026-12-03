@@ -8,7 +8,7 @@ const tasks = require('./lib/tasks');
 const state = require('./lib/state');
 const git = require('./lib/git');
 const { isInside } = require('./lib/paths');
-const { resolveWorkspace, projectFor } = require('./lib/resolve');
+const { resolveWorkspace, projectFor, projectCandidate } = require('./lib/resolve');
 const { projectName, parseYmd } = require('./lib/names');
 const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
 
@@ -110,6 +110,13 @@ function cwdProject(env, ws) {
   return raw ? projectName(raw) : undefined;
 }
 
+// The line `add` prints when the cwd's folder was not taken as a project.
+function routingWarning(env, ws) {
+  if (str(env.flags.project) || projectFor(env.cfg, ws, env.cwd)) return null;
+  const seg = projectCandidate(env.cfg, ws, env.cwd);
+  return seg ? `cwd folder "${seg}" is not a project (no hub, not a repo): added to the workspace root; pass --project <p> to choose` : null;
+}
+
 function cmdItems(env, kind, sub, args) {
   const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
@@ -122,7 +129,8 @@ function cmdItems(env, kind, sub, args) {
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
         : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo' });
       const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (title kept: ${r.title})` : '';
-      return out(env, { name: r.name, title: r.title, file: r.file }, `${kind} added: ${r.name} → ${rel(ctx, r.file)}${kept}`);
+      const warning = routingWarning(env, ws);
+      return out(env, { name: r.name, title: r.title, file: r.file, ...(warning ? { warning } : {}) }, `${kind} added: ${r.name} → ${rel(ctx, r.file)}${kept}${warning ? `\n${warning}` : ''}`);
     }
     case 'list': {
       if (kind === 'feature') throw new CliError(2, 'use: brain search <text> --type feature');

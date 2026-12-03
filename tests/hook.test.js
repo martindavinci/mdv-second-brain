@@ -22,7 +22,7 @@ function env({ alphaLang = 'en', ws = {} } = {}) {
   cfg.workspaces.alpha = { paths: [join(t, 'alpha-code')], language: alphaLang, git: { mode: 'none' }, ...ws };
   cfg.workspaces.beta = { paths: [join(t, 'beta-code')], language: 'en', git: { mode: 'none' } };
   saveConfig(cfg, cfgFile);
-  for (const d of ['alpha-code/repo', 'beta-code/other', 'loose']) fs.mkdirSync(join(t, d), { recursive: true });
+  for (const d of ['alpha-code/repo/.git', 'beta-code/other/.git', 'loose']) fs.mkdirSync(join(t, d), { recursive: true });
   const now = new Date(2026, 9, 21, 10, 0);
   const at = (min) => new Date(now.getTime() + min * 60000);
   // a home of its own: the real one's plugins never reach the tests

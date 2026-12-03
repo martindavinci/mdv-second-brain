@@ -387,7 +387,7 @@ test('M12 adopt does not turn evergreen notes into tasks', () => {
 
 test('M13 projectFor returns the folder name as it is on disk', { skip: process.platform !== 'win32' }, () => {
   const t = fs.mkdtempSync(join(os.tmpdir(), 'sb-m13-'));
-  fs.mkdirSync(join(t, 'MyRepo'));
+  fs.mkdirSync(join(t, 'MyRepo', '.git'), { recursive: true });
   const cfg = { ...defaults(), workspaces: { w: { paths: [t] } } };
   assert.equal(projectFor(cfg, 'w', join(t, 'myrepo', 'x.js')), 'MyRepo');
 });

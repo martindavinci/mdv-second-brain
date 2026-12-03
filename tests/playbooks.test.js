@@ -28,6 +28,7 @@ const PLAYBOOK = [
 function repo() {
   const r = fs.mkdtempSync(join(os.tmpdir(), 'sb-pbrepo-'));
   write(join(r, 'LICENSE'), 'GPL');
+  fs.mkdirSync(join(r, '.git'));
   write(join(r, 'app-a', 'Manifest.xml'), '<application dataExtractionRules="x"/>');
   write(join(r, 'app-a', 'build.gradle'), 'versionName = "1.2.3"');
   write(join(r, 'app-b', 'Manifest.xml'), '<application/><uses-permission permission.INTERNET/>');

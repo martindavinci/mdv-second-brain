@@ -211,7 +211,7 @@ test('workspace map then resolve; list and ignore', async () => {
 
 test('idea, context, search, project and status commands', async () => {
   const { cfgFile, code } = makeVault();
-  fs.mkdirSync(join(code, 'alpha'), { recursive: true });
+  fs.mkdirSync(join(code, 'alpha', '.git'), { recursive: true });
   const cwd = join(code, 'alpha');
   await cli(cfgFile, cwd, 'idea', 'add', 'Export', 'EPUB');
   const list = JSON.parse((await cli(cfgFile, cwd, '--json', 'idea', 'list')).out);

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const { join } = require('node:path');
-const { resolveWorkspace, projectFor, relatedCandidates } = require('../scripts/lib/resolve');
+const { resolveWorkspace, projectFor, projectCandidate, relatedCandidates } = require('../scripts/lib/resolve');
 const { defaults } = require('../scripts/lib/config');
 
 const t = fs.mkdtempSync(join(os.tmpdir(), 'sb-resolve-'));
@@ -61,6 +61,7 @@ test('resolves across separator and case differences on win32', { skip: process.
 });
 
 test('projectFor returns first segment with original casing', () => {
+  fs.mkdirSync(join(t, 'work', 'My-Repo', '.git'), { recursive: true });
   assert.equal(projectFor(cfg, 'work', join(t, 'work', 'My-Repo', 'src', 'a.js')), 'My-Repo');
   assert.equal(projectFor(cfg, 'work', join(t, 'work')), null);
   assert.equal(projectFor(cfg, 'side', join(t, 'work', 'notes-vault', 'x.md')), null);
@@ -75,4 +76,52 @@ test('relatedCandidates finds -suffix siblings both ways', () => {
   assert.deepEqual(relatedCandidates(d, 'game-src'), ['game']);
   assert.deepEqual(relatedCandidates(d, 'other'), []);
   assert.deepEqual(relatedCandidates(join(d, 'missing'), 'game'), []);
+});
+
+// A workspace of its own for the routing rule: <ws>/<folder> is a project only with a hub, a project folder or a repo.
+function routing() {
+  const r = fs.mkdtempSync(join(os.tmpdir(), 'sb-route-'));
+  const c = defaults();
+  c.root = join(r, 'root');
+  c.workspaces = { w: { paths: [join(r, 'code')] } };
+  const code = join(r, 'code');
+  const vault = join(r, 'root', 'w');
+  fs.mkdirSync(code, { recursive: true });
+  return { cfg: c, code, vault, at: (...p) => join(code, ...p) };
+}
+
+test('a plain subfolder is not a project', () => {
+  const { cfg: c, at } = routing();
+  fs.mkdirSync(at('trunk', 'src'), { recursive: true });
+  assert.equal(projectFor(c, 'w', at('trunk', 'src', 'a.c')), null);
+  assert.equal(projectCandidate(c, 'w', at('trunk', 'src', 'a.c')), 'trunk');
+});
+
+test('a repo subfolder is a project (.git dir or file, .svn, .hg)', () => {
+  const { cfg: c, at } = routing();
+  fs.mkdirSync(at('repo-a', '.git'), { recursive: true });
+  fs.mkdirSync(at('wt'), { recursive: true });
+  fs.writeFileSync(at('wt', '.git'), 'gitdir: elsewhere\n');
+  fs.mkdirSync(at('old-svn', '.svn'), { recursive: true });
+  fs.mkdirSync(at('merc', '.hg'), { recursive: true });
+  assert.equal(projectFor(c, 'w', at('repo-a', 'src', 'x.js')), 'repo-a');
+  assert.equal(projectFor(c, 'w', at('wt', 'x.js')), 'wt');
+  assert.equal(projectFor(c, 'w', at('old-svn')), 'old-svn');
+  assert.equal(projectFor(c, 'w', at('merc', 'y')), 'merc');
+});
+
+test('a grouping folder of repos stays a project', () => {
+  const { cfg: c, at } = routing();
+  fs.mkdirSync(at('group', 'repo-x', '.git'), { recursive: true });
+  assert.equal(projectFor(c, 'w', at('group', 'repo-x', 'a.js')), 'group');
+});
+
+test('a hub or a project folder in the vault makes it a project', () => {
+  const { cfg: c, at, vault } = routing();
+  fs.mkdirSync(at('notes-only'), { recursive: true });
+  fs.mkdirSync(at('cards-only'), { recursive: true });
+  fs.mkdirSync(join(vault, '20_Projects', 'cards-only', 'Tasks'), { recursive: true });
+  fs.writeFileSync(join(vault, '20_Projects', 'notes-only.md'), '---\ntype: project\n---\n# notes-only\n');
+  assert.equal(projectFor(c, 'w', at('notes-only', 'a.md')), 'notes-only');
+  assert.equal(projectFor(c, 'w', at('cards-only', 'a.md')), 'cards-only');
 });

@@ -11,6 +11,7 @@ const { defaults, saveConfig } = require('../scripts/lib/config');
 test('cli task add uses the project of the cwd and prints the note', async () => {
   const { cfgFile, code, vault: v } = makeVault();
   fs.mkdirSync(join(code, 'repo-a', 'src'), { recursive: true });
+  fs.mkdirSync(join(code, 'repo-a', '.git'));
   const o = io();
   assert.equal(await main(['--config', cfgFile, 'task', 'add', 'Make', 'it', 'work'], { cwd: join(code, 'repo-a', 'src'), ...o }), 0);
   assert.ok(fs.existsSync(join(v, '20_Projects', 'repo-a', 'Tasks', 'Make it work.md')));
@@ -131,7 +132,7 @@ test('cli index reports a project with a hub in both places and moves neither', 
 
 test('cli postmortem add writes the dated note in the project folder', async () => {
   const { cfgFile, code, vault: v } = makeVault();
-  fs.mkdirSync(join(code, 'alpha'), { recursive: true });
+  fs.mkdirSync(join(code, 'alpha', '.git'), { recursive: true });
   const o = io();
   assert.equal(await main(['--config', cfgFile, 'postmortem', 'add', 'Lost', 'uploads'], { cwd: join(code, 'alpha'), ...o }), 0);
   const dir = join(v, '20_Projects', 'alpha');
@@ -145,4 +146,16 @@ test('cli add prints the kept title', async () => {
   const o = io();
   assert.equal(await main(['--config', cfgFile, 'task', 'add', 'Docs: x/y'], { cwd: code, ...o }), 0);
   assert.match(o.text(), /name: Docs x-y \(title kept: Docs: x\/y\)/);
+});
+
+test('task add from a plain subfolder goes to the workspace root and warns', async () => {
+  const { cfgFile, code, vault: v } = makeVault();
+  fs.mkdirSync(join(code, 'trunk', 'src'), { recursive: true });
+  fs.mkdirSync(join(code, 'repo-a', '.git'), { recursive: true });
+  const o = io();
+  assert.equal(await main(['--config', cfgFile, 'task', 'add', 'Loose'], { cwd: join(code, 'trunk', 'src'), ...o }), 0);
+  assert.ok(fs.existsSync(join(v, '10_Notes', 'Tasks', 'Loose.md')));
+  assert.match(o.text(), /cwd folder "trunk" is not a project \(no hub, not a repo\): added to the workspace root; pass --project <p> to choose/);
+  assert.equal(await main(['--config', cfgFile, 'task', 'add', 'Placed', '--project', 'repo-a'], { cwd: join(code, 'trunk', 'src'), ...io() }), 0);
+  assert.ok(fs.existsSync(join(v, '20_Projects', 'repo-a', 'Tasks', 'Placed.md')));
 });

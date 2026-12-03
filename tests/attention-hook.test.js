@@ -29,7 +29,7 @@ function env({ attention } = {}) {
   cfg.root = join(t, 'root');
   cfg.workspaces.alpha = { paths: [join(t, 'alpha-code')], language: 'en', git: { mode: 'none' }, ...(attention ? { attention } : {}) };
   saveConfig(cfg, cfgFile);
-  fs.mkdirSync(join(t, 'alpha-code', 'repo'), { recursive: true });
+  fs.mkdirSync(join(t, 'alpha-code', 'repo', '.git'), { recursive: true });
   const now = new Date(2026, 10, 22, 10, 0);
   const spawned = [];
   const spawn = (cmd, args, options) => spawned.push({ cmd, args, options });

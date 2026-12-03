@@ -293,14 +293,20 @@ function afterWrite(ctx) {
   state.markCliWrite(ctx.vault, ctx.sid, ctx.now || new Date());
 }
 
-function addItem(ctx, kind, { title, project, feature, status = 'todo' }) {
-  if (!ITEM_KINDS.includes(kind)) throw new Error('bad-kind');
-  if (!board.STATUSES.includes(status)) throw new Error('bad-status');
-  syncFromBoard(ctx);
+// Where a new task, issue or feature would go, without writing: its file name, title and file.
+function planItem(ctx, kind, { title, project }) {
   const name = noteName(title);
   const text = titleText(title);
   const existing = findNote(ctx.vault, name);
   if (existing) throw nameTaken(name, existing);
+  return { name, title: text, file: path.join(itemDir(ctx.vault, kind, project), `${name}.md`) };
+}
+
+function addItem(ctx, kind, { title, project, feature, status = 'todo' }) {
+  if (!ITEM_KINDS.includes(kind)) throw new Error('bad-kind');
+  if (!board.STATUSES.includes(status)) throw new Error('bad-status');
+  syncFromBoard(ctx);
+  const { name, title: text } = planItem(ctx, kind, { title, project });
   const file = createNote(ctx, kind, { name, title: text, project, feature, status });
   const list = openBoards(ctx);
   board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardLink(name, text) });
@@ -516,7 +522,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 }
 
 module.exports = {
-  KINDS, ITEM_KINDS, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, itemFiles, readNote, writeNote,
+  KINDS, ITEM_KINDS, planItem, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

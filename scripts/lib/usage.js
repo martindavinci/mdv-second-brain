@@ -1,0 +1,134 @@
+'use strict';
+// The flags every command accepts, and its help. A flag not listed here is an error, so a typo or `--help` given to
+// the wrong place never becomes data. Keys: a command, or "<group> <subcommand>".
+
+const GLOBAL_FLAGS = ['json', 'session', 'workspace', 'config', 'help'];
+const GLOBAL_HELP = {
+  json: 'machine-readable output',
+  session: '<id> the agent session (checkpoint, attach)',
+  workspace: '<name> act on this workspace instead of the one of the cwd',
+  config: '<file> another configuration file',
+  help: 'this help (also -h); runs nothing',
+};
+
+const ADD = {
+  feature: '<feature> link the card to a feature note',
+  status: '<todo|in-progress|completed|discarded> starting status (default todo)',
+  project: '<project> the project (default: the cwd\'s, when it is a project)',
+  'dry-run': 'print where the note would go, write nothing',
+};
+const LIST = { status: '<status> only this status', project: '<project> only this project', blocked: 'only blocked items' };
+const SHOW = { section: '<heading> only this section', 'max-chars': '<n> cut the text at n characters' };
+
+const item = (kind) => ({
+  [`${kind} add`]: { usage: `brain ${kind} add "<title>"`, flags: ADD },
+  [`${kind} list`]: { usage: `brain ${kind} list`, flags: LIST },
+  [`${kind} show`]: { usage: `brain ${kind} show "<name>"`, flags: SHOW },
+  [`${kind} move`]: { usage: `brain ${kind} move "<name>" <todo|in-progress|completed|discarded>`, flags: {} },
+  [`${kind} done`]: { usage: `brain ${kind} done "<name>"`, flags: {} },
+  [`${kind} discard`]: { usage: `brain ${kind} discard "<name>"`, flags: {} },
+  [`${kind} block`]: { usage: `brain ${kind} block "<name>"`, flags: {} },
+  [`${kind} unblock`]: { usage: `brain ${kind} unblock "<name>"`, flags: {} },
+  [`${kind} delete`]: { usage: `brain ${kind} delete "<name>" --yes (moves it to the archive)`, flags: { yes: 'confirm' } },
+  [`${kind} sync`]: { usage: `brain ${kind} sync (board → notes)`, flags: {} },
+});
+
+const RELATIONS = { 'depends-on': '<b>', 'used-by': '<b>', 'source-of': '<b>', 'built-from': '<b>', related: '<b>' };
+
+const FLAGS = {
+  ...item('task'),
+  ...item('issue'),
+  'feature add': { usage: 'brain feature add "<title>"', flags: { lifecycle: '<proposed|available|retired> (default proposed)', project: ADD.project, 'dry-run': ADD['dry-run'] } },
+  'feature list': { usage: 'brain search "<text>" --type feature (features have no list)', flags: {} },
+  init: {
+    usage: 'brain init [<workspace>]',
+    flags: {
+      path: '<dir> the folder to map (default: cwd)', plan: 'print the plan as JSON, change nothing', here: 'only this project (project mode)',
+      'config-here': 'keep the configuration in the folder', vault: '<dir> where the vault goes', language: '<code> the notes\' language',
+      'git-mode': '<per-workspace|single|none|host>', identity: '<detected|global> git identity of the vault', quick: 'the defaults, no questions',
+    },
+  },
+  attach: { usage: 'brain attach <workspace> (this chat only)', flags: {} },
+  detach: { usage: 'brain detach', flags: {} },
+  'workspace add': { usage: 'brain workspace add <name>', flags: { path: '<dir> a folder of the workspace (repeatable)', vault: '<dir>', language: '<code>', board: '<file> the board, relative to the vault' } },
+  'workspace list': { usage: 'brain workspace list', flags: {} },
+  'workspace map': { usage: 'brain workspace map <dir> <name>', flags: {} },
+  'workspace ignore': { usage: 'brain workspace ignore <dir>', flags: {} },
+  'workspace attention': { usage: 'brain workspace attention <name>', flags: { 'feed-dir': '<dir> where the feed is written', 'remote-ttl': '<hours> how often GitHub is asked', 'no-feed': 'write no feed' } },
+  'secret set': { usage: 'brain secret set KEY value', flags: {} },
+  'secret get': { usage: 'brain secret get KEY', flags: {} },
+  'secret list': { usage: 'brain secret list', flags: {} },
+  'idea add': { usage: 'brain idea add "<text>"', flags: { project: ADD.project } },
+  'idea list': { usage: 'brain idea list', flags: { project: LIST.project, open: 'only open ideas', limit: '<n> (default 20)' } },
+  'idea promote': { usage: 'brain idea promote <id> --to "<task name>"', flags: { to: '<name> the task it became' } },
+  'idea discard': { usage: 'brain idea discard <id>', flags: {} },
+  'project add': { usage: 'brain project add <project>', flags: { summary: '<text> one line for the hub' } },
+  'project list': { usage: 'brain project list', flags: {} },
+  'project relate': { usage: 'brain project relate <a> --depends-on|--used-by|--source-of|--built-from|--related <b>', flags: { ...RELATIONS, remove: 'remove the relation' } },
+  'project playbook': { usage: 'brain project playbook <project> "<playbook>"', flags: { remove: 'unlink it' } },
+  'project waive': { usage: 'brain project waive <project> <id|id@unit|"[[Playbook]]">', flags: { remove: 'take the waiver back' } },
+  'project rename': { usage: 'brain project rename <project> <new name>', flags: { 'dry-run': 'print the moves, change nothing' } },
+  'project split': { usage: 'brain project split <project> (a board of its own)', flags: {} },
+  'project merge': { usage: 'brain project merge <project> (back to the main board)', flags: {} },
+  'postmortem add': { usage: 'brain postmortem add "<title>"', flags: { project: ADD.project } },
+  bootstrap: { usage: 'brain bootstrap', flags: { 'dry-run': 'print the plan, change nothing' } },
+  plugins: { usage: 'brain plugins [<id> …]', flags: { 'dry-run': 'print what would be installed' } },
+  check: { usage: 'brain check [<project>]', flags: { project: '<project>' } },
+  health: { usage: 'brain health', flags: { fix: 'fix what can be fixed safely', days: '<n> in progress untouched for n days' } },
+  recap: { usage: 'brain recap', flags: { day: 'one day', week: 'one week', month: 'one month', date: '<YYYY-MM-DD> the period around this date', 'max-chars': SHOW['max-chars'] } },
+  adopt: { usage: 'brain adopt <vault dir> --as <workspace>', flags: { as: '<workspace>', apply: 'do it (default: dry run)', language: '<code>' } },
+  index: { usage: 'brain index', flags: {} },
+  commit: { usage: 'brain commit -m "<message>"', flags: { m: '<message>', message: '<message>' } },
+  context: { usage: 'brain context', flags: { project: ADD.project } },
+  show: { usage: 'brain show "<name>"', flags: SHOW },
+  search: { usage: 'brain search "<text>"', flags: { project: LIST.project, type: '<task|issue|feature|…> only this type', limit: '<n>', archive: 'search the archive too' } },
+  checkpoint: { usage: 'brain checkpoint --status … --next … --open … --log … | --ask "<question>"', flags: { status: '<text>', next: '<text>', open: '<text>', log: '<text> one log line', ask: '<question> queue it for the user', project: ADD.project } },
+  attention: { usage: 'brain attention [snooze <id> | done <id>]', flags: { refresh: 'compute the queue again', remote: 'ask GitHub now', quiet: 'print nothing', project: ADD.project } },
+  'attention snooze': { usage: 'brain attention snooze <id>', flags: { until: '<YYYY-MM-DD> (default tomorrow)' } },
+  'attention done': { usage: 'brain attention done <id> (a question was answered)', flags: {} },
+  status: { usage: 'brain status', flags: {} },
+};
+
+const GROUPS = {};
+for (const k of Object.keys(FLAGS)) {
+  const [g, s] = k.split(' ');
+  if (s) (GROUPS[g] = GROUPS[g] || []).push(s);
+}
+// `feature` has one subcommand of its own and shares nothing else
+const COMMANDS = [...new Set(Object.keys(FLAGS).map((k) => k.split(' ')[0]))];
+
+const keyOf = (cmd, sub) => (GROUPS[cmd] && sub && FLAGS[`${cmd} ${sub}`] ? `${cmd} ${sub}` : FLAGS[cmd] ? cmd : null);
+
+class UsageError extends Error {}
+
+// Throws for a flag the command does not take. Unknown commands and subcommands are the caller's error.
+function checkFlags(cmd, sub, flags) {
+  const key = keyOf(cmd, sub);
+  if (!key) return;
+  const ok = new Set([...GLOBAL_FLAGS, ...Object.keys(FLAGS[key].flags)]);
+  for (const f of Object.keys(flags)) {
+    if (!ok.has(f)) throw new UsageError(`unknown flag --${f} for brain ${key}; brain ${key} --help`);
+  }
+}
+
+const line = (name, help) => `  --${name}${help.startsWith('<') ? ' ' : '  '}${help}`;
+
+function helpFor(cmd, sub) {
+  const key = keyOf(cmd, sub);
+  if (!key) return GROUPS[cmd] ? subcommandList(cmd) : commandList();
+  const e = FLAGS[key];
+  const own = Object.entries(e.flags).map(([n, h]) => line(n, h));
+  return [`usage: ${e.usage}`, ...(own.length ? ['flags:', ...own] : []), 'global flags:', ...GLOBAL_FLAGS.map((n) => line(n, GLOBAL_HELP[n]))].join('\n');
+}
+
+function subcommandList(cmd) {
+  return [`brain ${cmd} <subcommand>:`, ...GROUPS[cmd].map((s) => `  ${s} — ${FLAGS[`${cmd} ${s}`].usage}`), `brain ${cmd} <subcommand> --help for its flags`].join('\n');
+}
+
+function commandList() {
+  const lines = ['usage: brain <command> … (brain <command> --help for its flags)'];
+  for (const c of COMMANDS) lines.push(`  ${c}${GROUPS[c] ? ` ${GROUPS[c].join('|')}` : ''}`);
+  return lines.join('\n');
+}
+
+module.exports = { FLAGS, GLOBAL_FLAGS, GROUPS, COMMANDS, UsageError, checkFlags, helpFor, subcommandList, commandList };

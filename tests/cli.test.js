@@ -159,3 +159,57 @@ test('task add from a plain subfolder goes to the workspace root and warns', asy
   assert.equal(await main(['--config', cfgFile, 'task', 'add', 'Placed', '--project', 'repo-a'], { cwd: join(code, 'trunk', 'src'), ...io() }), 0);
   assert.ok(fs.existsSync(join(v, '20_Projects', 'repo-a', 'Tasks', 'Placed.md')));
 });
+
+const vaultFiles = (v) => fs.readdirSync(v, { recursive: true }).filter((f) => !String(f).startsWith('.brain')).sort();
+
+test('--help and -h print the usage and do nothing', async () => {
+  const { cfgFile, code, vault: v } = makeVault();
+  const before = vaultFiles(v);
+  for (const h of ['--help', '-h']) {
+    const o = io();
+    assert.equal(await main(['--config', cfgFile, 'task', 'add', 'x', h], { cwd: code, ...o }), 0);
+    assert.match(o.text(), /usage: brain task add/);
+    assert.match(o.text(), /--feature/);
+  }
+  assert.deepEqual(vaultFiles(v), before);
+});
+
+test('an unknown flag is an error and writes nothing', async () => {
+  const { cfgFile, code, vault: v } = makeVault();
+  const before = vaultFiles(v);
+  const o = io();
+  assert.equal(await main(['--config', cfgFile, 'task', 'add', 'x', '--bogus', '1'], { cwd: code, ...o }), 2);
+  assert.match(o.errText(), /unknown flag --bogus for brain task add/);
+  assert.deepEqual(vaultFiles(v), before);
+});
+
+test('a bare group prints its subcommands', async () => {
+  const { cfgFile, code } = makeVault();
+  const o = io();
+  assert.equal(await main(['--config', cfgFile, 'task'], { cwd: code, ...o }), 2);
+  for (const s of ['add', 'list', 'show', 'move', 'done', 'discard', 'block', 'unblock', 'delete', 'sync']) assert.ok(o.errText().includes(`  ${s} — `), s);
+  const u = io();
+  assert.equal(await main(['--config', cfgFile, 'task', 'frob'], { cwd: code, ...u }), 2);
+  assert.match(u.errText(), /unknown task command: frob[\s\S]*\badd\b/);
+});
+
+test('brain help lists the commands', async () => {
+  const { cfgFile, code } = makeVault();
+  const o = io();
+  assert.equal(await main(['--config', cfgFile, 'help'], { cwd: code, ...o }), 0);
+  assert.match(o.text(), /checkpoint/);
+  assert.match(o.text(), /attention/);
+});
+
+test('add --dry-run writes nothing and says where the note would go', async () => {
+  const { cfgFile, code, vault: v, board } = makeVault();
+  fs.mkdirSync(join(code, 'trunk'), { recursive: true });
+  const before = vaultFiles(v);
+  const boardBefore = fs.existsSync(board) ? read(board) : null;
+  const o = io();
+  assert.equal(await main(['--config', cfgFile, 'task', 'add', 'Docs: a/b', '--dry-run'], { cwd: join(code, 'trunk'), ...o }), 0);
+  assert.match(o.text(), /would add task "Docs: a\/b" → 10_Notes\/Tasks\/Docs a-b\.md \(workspace root\)/);
+  assert.match(o.text(), /cwd folder "trunk" is not a project/);
+  assert.deepEqual(vaultFiles(v), before);
+  assert.equal(fs.existsSync(board) ? read(board) : null, boardBefore);
+});

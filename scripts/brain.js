@@ -12,7 +12,9 @@ const { resolveWorkspace, projectFor, projectCandidate } = require('./lib/resolv
 const { projectName, parseYmd } = require('./lib/names');
 const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
 
-const BOOL = new Set(['json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed']);
+const usage = require('./lib/usage');
+
+const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed']);
 const GIT_MODES = ['per-workspace', 'single', 'none', 'host'];
 
 function parseArgs(argv) {
@@ -34,6 +36,7 @@ function parseArgs(argv) {
       else if (BOOL.has(key) || i + 1 >= argv.length) set(key, true);
       else set(key, argv[++i]);
     } else if (a === '-m' && i + 1 < argv.length) set('m', argv[++i]);
+    else if (a === '-h') set('help', true);
     else pos.push(a);
   }
   return { flags, pos };
@@ -125,6 +128,14 @@ function cmdItems(env, kind, sub, args) {
     case 'add': {
       const title = requireArg(args.join(' '), 'title');
       const project = cwdProject(env, ws);
+      if (flags['dry-run']) {
+        const p = tasks.planItem(ctx, kind, { title, project });
+        const warning = routingWarning(env, ws);
+        const lines = [`would add ${kind} "${p.title}" → ${rel(ctx, p.file)} (${project ? `project ${project}` : 'workspace root'})`];
+        if (p.title !== p.name) lines.push(`name: ${p.name} (title kept: ${p.title})`);
+        if (warning) lines.push(warning);
+        return out(env, { dryRun: true, ...p, project: project || null, ...(warning ? { warning } : {}) }, lines.join('\n'));
+      }
       const r = kind === 'feature'
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
         : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo' });
@@ -962,6 +973,21 @@ async function main(argv, io = {}) {
     const env = { cfg, cfgFile, flags, cwd, stdout, stderr, fetch: io.fetch || globalThis.fetch, home: io.home, run: io.run, now: io.now };
     const [cmd, sub, ...rest] = pos;
     const args = [sub, ...rest].filter((x) => x !== undefined);
+    // help runs nothing: `brain help`, `brain <cmd> [<sub>] --help|-h`
+    if (cmd === 'help' || flags.help) {
+      stdout.write((cmd === 'help' || !cmd ? usage.commandList() : usage.helpFor(cmd, sub)) + '\n');
+      return 0;
+    }
+    // a group needs a known subcommand (attention alone lists the queue)
+    if (usage.GROUPS[cmd] && !(cmd === 'attention' && sub === undefined) && !usage.GROUPS[cmd].includes(sub)) {
+      throw new CliError(2, `${sub === undefined ? `brain ${cmd} needs a subcommand` : `unknown ${cmd} command: ${sub}`}\n${usage.subcommandList(cmd)}`);
+    }
+    try {
+      usage.checkFlags(cmd, sub, flags);
+    } catch (e) {
+      if (e instanceof usage.UsageError) throw new CliError(2, e.message);
+      throw e;
+    }
     if (cfg.local && (cmd === 'workspace' || cmd === 'adopt')) throw new CliError(2, 'project mode: this folder has its own brain; workspaces live in the global config (run the command outside this folder)');
     switch (cmd) {
       case 'task':

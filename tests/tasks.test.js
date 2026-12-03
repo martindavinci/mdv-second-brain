@@ -276,3 +276,23 @@ test('board sync note keeps the card text as title', () => {
   assert.match(read(file), /\n# Docs: a\/b\n/);
   assert.match(read(board), /\[\[Docs a-b\|Docs: a\/b\]\]/);
 });
+
+test('a title with brackets or a pipe keeps a plain card and survives repeated syncs', () => {
+  const { ctx, vault: v, board } = makeVault();
+  const r = tasks.addItem(ctx, 'task', { title: 'Fix [WIP] parser' });
+  assert.equal(fm(r.file).title, 'Fix [WIP] parser');
+  tasks.addItem(ctx, 'task', { title: 'A | B' });
+  tasks.syncFromBoard(ctx);
+  tasks.syncFromBoard(ctx);
+  const names = fs.readdirSync(join(v, '10_Notes', 'Tasks')).sort();
+  assert.deepEqual(names, ['A B.md', 'Fix WIP parser.md']);
+  assert.match(read(board), /- \[ \] \[\[Fix WIP parser\]\]\n/);
+});
+
+test('adding again a title a 0.9 note already has is name taken', () => {
+  const { ctx, vault: v } = makeVault();
+  write(join(v, '10_Notes', 'Tasks', 'Docs setupinstall.md'), '---\ntype: task\nstatus: todo\n---\n# Docs setupinstall\n');
+  assert.throws(() => tasks.addItem(ctx, 'task', { title: 'Docs: setup/install' }), /name-taken/);
+  write(join(v, '10_Notes', 'Features', 'API v1v2.md'), '---\ntype: feature\nlifecycle: proposed\n---\n# API v1v2\n');
+  assert.throws(() => tasks.addFeature(ctx, { title: 'API v1/v2' }), /name-taken/);
+});

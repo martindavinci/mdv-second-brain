@@ -68,3 +68,8 @@ test('WORKFLOW templates state the intake rule', () => {
   assert.match(read('skills/second-brain/templates/en/WORKFLOW.md'), /planned or asked for later → a task card right away/);
   assert.match(read('skills/second-brain/templates/it/WORKFLOW.md'), /pianificato o chiesto per dopo → subito una card/);
 });
+
+test('SKILL.md tells a planned task from an idea', () => {
+  const { body } = frontmatter.parse(read('skills/second-brain/SKILL.md'));
+  assert.match(body, /"dopo fai X"[^\n]*task[^\n]*"più avanti"[^\n]*idea/);
+});

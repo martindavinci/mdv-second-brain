@@ -29,7 +29,7 @@ Bootstrap (`/brain bootstrap`, "importa le repo", or `brain status` shows `repos
 ## While you work (level 1, no commit)
 - Your daily section: update it only with `brain checkpoint --status "<where we are>" --next "<next step>" --open "<open points>" --log "<what happened>"` (any subset; ≤ 600 chars), at each meaningful step.
 - Active task or issue: keep `## Status` (≤ 600 chars, rewrite), TODO checkboxes and `## Log` (append) current.
-- Intake: what the user plans, lists or asks for later → `brain task add "<Name>" [--feature "<Feature>"]` now; started → `task move "<Name>" in-progress`; finished and verified → `task done "<Name>"`. Changelog-worthy work (feature, behaviour change, relevant refactor) always gets a card.
+- Intake: what the user plans, lists or asks for later → `brain task add "<Name>" [--feature "<Feature>"]` now; started → `task move "<Name>" in-progress`; finished and verified → `task done "<Name>"`. Changelog-worthy work (feature, behaviour change, relevant refactor) always gets a card. A decided to-do ("dopo fai X", a list of things to do) is a task; a maybe ("più avanti", "sarebbe bello") is an idea.
 - Actionable bug or problem → always `brain issue add "<Name>"`. One ordinary bug = one issue, no duplicate task. Unconfirmed observations stay in the daily log.
 - Questions, reads, exploration, trivial touch-ups create nothing.
 - Cards follow the cwd's project only when it has a hub or is a repo; else pass `--project <p>`. `brain <cmd> --help` lists the flags.

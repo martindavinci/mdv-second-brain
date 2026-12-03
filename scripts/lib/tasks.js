@@ -134,7 +134,9 @@ function nameTaken(name, file) {
 }
 
 // The card text of a note: its name, with the title as alias when they differ.
-const cardLink = (name, title) => (title && title !== name ? `[[${name}|${title}]]` : `[[${name}]]`);
+// A title with `[`, `]` or `|` cannot sit in a link's alias (the board would read the card as plain text and make a
+// new note from it on every sync): such a card shows the name only, the note keeps the title.
+const cardLink = (name, title) => (title && title !== name && !/[[\]|]/.test(title) ? `[[${name}|${title}]]` : `[[${name}]]`);
 
 function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
@@ -297,7 +299,7 @@ function afterWrite(ctx) {
 function planItem(ctx, kind, { title, project }) {
   const name = noteName(title);
   const text = titleText(title);
-  const existing = findNote(ctx.vault, name);
+  const existing = findNote(ctx.vault, title);
   if (existing) throw nameTaken(name, existing);
   return { name, title: text, file: path.join(itemDir(ctx.vault, kind, project), `${name}.md`) };
 }
@@ -318,7 +320,7 @@ function addItem(ctx, kind, { title, project, feature, status = 'todo' }) {
 function addFeature(ctx, { title, project, lifecycle = 'proposed' }) {
   const name = noteName(title);
   const text = titleText(title);
-  const existing = findNote(ctx.vault, name);
+  const existing = findNote(ctx.vault, title);
   if (existing) throw nameTaken(name, existing);
   const file = createNote(ctx, 'feature', { name, title: text, project, lifecycle });
   afterWrite(ctx);

@@ -211,10 +211,25 @@ test('resume keeps startedAt and daily file', () => {
   e.call('session-start', { cwd, source: 'startup' });
   const before = state.load(e.alphaVault, 'sess-0001-abcdef');
   e.call('session-start', { cwd, source: 'resume' }, 600);
-  e.call('session-start', { cwd, source: 'compact' }, 900);
+  e.call('session-start', { cwd, source: 'compact' }, 700);
   const after = state.load(e.alphaVault, 'sess-0001-abcdef');
   assert.equal(after.startedAt, before.startedAt);
   assert.equal(after.dailyFile, before.dailyFile);
+});
+
+test('resume on a later day announces and writes today\'s daily', () => {
+  const e = env();
+  const cwd = join(e.t, 'alpha-code', 'repo');
+  e.call('session-start', { cwd, source: 'startup' });
+  e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'first.js') } }, 1);
+  const c = ctxOf(e.call('session-start', { cwd, source: 'resume' }, 24 * 60));
+  assert.match(c, /daily: .*2026-10-22\.md/);
+  e.call('prompt', { cwd, prompt: 'go' }, 24 * 60 + 1);
+  e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, 24 * 60 + 2);
+  const s = state.load(e.alphaVault, 'sess-0001-abcdef');
+  assert.ok(s.dailyFile.endsWith('2026-10-22.md'));
+  assert.match(read(s.dailyFile), /- continued from \[\[2026-10-21\]\]/);
+  assert.match(JSON.parse(e.call('stop', { cwd }, 24 * 60 + 3)).reason, /2026-10-22\.md/);
 });
 
 function spawnHook(event, stdin, cfgFile) {

@@ -758,7 +758,7 @@ function cmdCheckpoint(env) {
   const lines = [];
   if (Object.values(fields).some(Boolean)) {
     const s = state.load(ctx.vault, sid);
-    Object.assign(value, daily.checkpoint(ctx.vault, ctx.lang, sid, s && s.startedAt ? s.startedAt : new Date(), fields));
+    Object.assign(value, daily.checkpoint(ctx.vault, ctx.lang, sid, fields, env.now || new Date(), { startedAt: s && s.startedAt }));
     state.markCliWrite(ctx.vault, sid);
     lines.push('checkpoint saved');
   }

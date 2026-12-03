@@ -26,11 +26,36 @@ test('ensureSessionSection is idempotent and per-session', () => {
   assert.match(text, /## 10:30 — Session\n<!-- brain:session:bbbbbbbb -->/);
 });
 
-test('a session that passes midnight stays in the daily where it started', () => {
+test('checkpoint after midnight goes to the new day with a back-link', () => {
   const { vault: v } = makeVault();
-  const r = daily.ensureSessionSection(v, 'it', 'cccccccc', new Date(2026, 9, 21, 23, 50));
-  assert.ok(r.file.endsWith('2026-10-21.md'));
-  assert.match(read(r.file), /— Sessione\n<!-- brain:session:cccccccc -->\n- Stato:/);
+  daily.ensureSessionSection(v, 'en', 'cccccccc', new Date(2026, 9, 21, 23, 50));
+  const r = daily.checkpoint(v, 'en', 'cccccccc', { status: 'later' }, new Date(2026, 9, 22, 0, 10));
+  assert.ok(r.file.endsWith('2026-10-22.md'));
+  const sec = markers.getSection(read(r.file), 'session:cccccccc');
+  assert.match(sec, /^- continued from \[\[2026-10-21\]\]\n/);
+  assert.match(sec, /- Status: later/);
+  assert.doesNotMatch(read(daily.dailyPath(v, new Date(2026, 9, 21))), /later/);
+});
+
+test('checkpoint on the same day keeps one section and no back-link', () => {
+  const { vault: v } = makeVault();
+  daily.ensureSessionSection(v, 'it', 'dddddddd', new Date(2026, 9, 21, 9, 0));
+  daily.checkpoint(v, 'it', 'dddddddd', { status: 'uno' }, new Date(2026, 9, 21, 10, 0));
+  const r = daily.checkpoint(v, 'it', 'dddddddd', { log: 'due' }, new Date(2026, 9, 21, 11, 0));
+  const text = read(r.file);
+  assert.equal(text.match(/<!-- brain:session:dddddddd -->/g).length, 1);
+  assert.match(text, /## 09:00 — Sessione/);
+  assert.doesNotMatch(text, /continued from/);
+});
+
+test('continued from skips days without the session', () => {
+  const { vault: v } = makeVault();
+  daily.ensureSessionSection(v, 'en', 'aaaaaaaa', new Date(2026, 9, 20, 9, 0));
+  daily.ensureSessionSection(v, 'en', 'bbbbbbbb', new Date(2026, 9, 21, 9, 0));
+  const r = daily.checkpoint(v, 'en', 'aaaaaaaa', { status: 'back' }, new Date(2026, 9, 22, 8, 30));
+  assert.match(markers.getSection(read(r.file), 'session:aaaaaaaa'), /^- continued from \[\[2026-10-20\]\]/);
+  assert.match(read(r.file), /## 08:30 — Session/);
+  assert.equal(daily.previousSessionDay(v, 'bbbbbbbb', '2026-10-21'), null);
 });
 
 test('lastSessionState skips the current session and returns only the checkpoint', () => {

@@ -35,7 +35,8 @@ function sessionContext(env, ws, sid, cwd) {
   if (lang) {
     vault.ensureVault(cfg, ws, { cfgFile: env.cfgFile });
     const s = state.load(v, sid) || state.fresh(sid, ws, now);
-    if (!s.dailyFile) s.dailyFile = daily.dailyPath(v, new Date(s.startedAt));
+    // today's daily, also for a session resumed days after it started
+    s.dailyFile = daily.dailyPath(v, now);
     dailyFile = s.dailyFile;
     state.save(v, sid, s);
     const ctx = { vault: v, boardFile: path.join(v, boardPathFor(cfg, ws)), lang };
@@ -112,7 +113,7 @@ function touched(env, sid, abs, out, gone = false) {
   vault.ensureVault(cfg, ws, { cfgFile: env.cfgFile });
   const s = state.load(v, sid) || state.fresh(sid, ws, now);
   s.dirtyAt = now.toISOString();
-  const sec = daily.ensureSessionSection(v, lang, sid, s.startedAt);
+  const sec = daily.ensureSessionSection(v, lang, sid, now, { startedAt: s.startedAt });
   s.dailyFile = sec.file;
   if (ws !== idx.origin) state.addWorkspace(stateDir, sid, ws);
   // every change of workspace is announced, the way back to the origin too: the model must drop the

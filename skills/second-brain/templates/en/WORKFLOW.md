@@ -2,6 +2,7 @@
 
 ## Intake
 Classify each piece of work: bug, feature, refactor, roadmap, question. Name its project (a hub in `20_Projects/`) or none.
+Work planned or asked for later → a task card right away (todo), not only a line in a note or the checkpoint.
 Questions, reads, exploration and trivial touch-ups create nothing.
 
 ## Where things go

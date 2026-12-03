@@ -2,6 +2,7 @@
 
 ## Intake
 Classifica ogni lavoro: bug, feature, refactor, roadmap, domanda. Indica il progetto (un hub in `20_Projects/`) o nessuno.
+Lavoro pianificato o chiesto per dopo → subito una card task (todo), non solo una riga in una nota o nel checkpoint.
 Domande, letture, esplorazione e ritocchi banali non creano nulla.
 
 ## Dove va cosa

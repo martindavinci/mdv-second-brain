@@ -26,7 +26,8 @@ test('/brain command has a one-line description and an argument hint', () => {
 
 test('every CLI subcommand named in SKILL.md and brain.md exists in brain.js (except distill)', () => {
   const cli = read('scripts/brain.js');
-  const cases = new Set([...cli.matchAll(/case '([a-z-]+)':/g)].map((m) => m[1]));
+  // `help` is answered before the dispatch
+  const cases = new Set(['help', ...[...cli.matchAll(/case '([a-z-]+)':/g)].map((m) => m[1])]);
   for (const f of ['skills/second-brain/SKILL.md', 'commands/brain.md', 'README.md']) {
     for (const m of read(f).matchAll(/`brain ([^`]*)`/g)) {
       const tokens = m[1].split(/\s+/).filter(Boolean);
@@ -47,4 +48,23 @@ test('hooks.json wires the four events to scripts/hook.js', () => {
   for (const [event, arg] of [['SessionStart', 'session-start'], ['UserPromptSubmit', 'prompt'], ['PostToolUse', 'post-tool'], ['Stop', 'stop']]) {
     assert.match(hooks[event][0].hooks[0].command, new RegExp(`scripts/hook\\.js" ${arg}`));
   }
+});
+
+test('SKILL.md: planned work becomes cards, attention at the end of a task, post mortems never appended', () => {
+  const { body } = frontmatter.parse(read('skills/second-brain/SKILL.md'));
+  assert.match(body, /plans, lists or asks for later → `brain task add /);
+  assert.match(body, /end of a task[^\n]*`brain attention`/i);
+  assert.match(body, /never append to an older post mortem/i);
+  assert.match(body, /brain: \+N cards/);
+  assert.match(body, /--project/);
+  assert.match(body, /--help/);
+});
+
+test('the session context states the intake rule', () => {
+  assert.match(read('scripts/lib/context.js'), /planned work → `task add` now/);
+});
+
+test('WORKFLOW templates state the intake rule', () => {
+  assert.match(read('skills/second-brain/templates/en/WORKFLOW.md'), /planned or asked for later → a task card right away/);
+  assert.match(read('skills/second-brain/templates/it/WORKFLOW.md'), /pianificato o chiesto per dopo → subito una card/);
 });

@@ -20,6 +20,7 @@ Domande, letture, esplorazione e ritocchi banali non creano nulla.
 | Post mortem | lezioni nella feature + `<progetto> — Post Mortem <data>.md` |
 | Spec o plan scritti in chat | sintesi nella feature (riepilogo, regole, decisioni aperte, fonti) + TODO nel task; mai copia integrale |
 | Decisione stabile | una riga in `DECISIONS.md` + dettagli nella nota linkata |
+| Domanda per un altro team o persona | `brain question add --to <gruppo>`; `brain question export --to <gruppo>` dà il markdown da inviare |
 | Lavoro in corso | checkpoint (Stato / Next / Aperto) della tua sezione di sessione nella daily |
 
 ## Hub di progetto
@@ -30,3 +31,9 @@ sintomo → repro → evidenze → causa (candidata, poi confermata) → fix →
 
 ## Flusso feature
 idea → feature `proposed` + task → In Progress → Completed → feature `available`, tabella di implementazione ✅🟡❌🔒 aggiornata.
+
+## Verifica delle note di stato
+`brain audit` elenca le note con ❌ 🟡 ❓ o TODO aperti, dalla più vecchia. Controlla ogni riga sul codice; segna ciò che hai verificato con `brain note verify "<nota>" "<riga>" --proof "<commit, test o file>"` (scrive ` — verificato il <data>: <prova>`), spunta i TODO fatti con `brain note tick`. Mai cancellare la riga.
+
+## Agenti in parallelo
+Ogni agente che scrive il vault usa la CLI con `--agent <nome>` e prima lancia `brain note claim "<nota>"` per le note che gestisce, `brain note release` alla fine. Una nota con claim rifiuta le scritture CLI degli altri agenti (exit 9).

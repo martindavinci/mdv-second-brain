@@ -20,6 +20,7 @@ Questions, reads, exploration and trivial touch-ups create nothing.
 | Post mortem | lessons in the feature + `<project> — Post Mortem <date>.md` |
 | Spec or plan written in chat | summary in the feature (summary, rules, open decisions, sources) + TODOs in the task; never a full copy |
 | Stable decision | one line in `DECISIONS.md` + details in the linked note |
+| Question for another team or person | `brain question add --to <group>`; `brain question export --to <group>` gives the markdown to send |
 | Work in progress | checkpoint (Status / Next / Open) of your daily session section |
 
 ## Project hub
@@ -30,3 +31,9 @@ symptom → repro → evidence → cause (candidate, then confirmed) → fix →
 
 ## Feature flow
 idea → feature `proposed` + task → In Progress → Completed → feature `available`, implementation table ✅🟡❌🔒 kept current.
+
+## Checking status notes
+`brain audit` lists notes with ❌ 🟡 ❓ or open TODOs, oldest first. Check each line against the code; mark what you checked with `brain note verify "<note>" "<line>" --proof "<commit, test or file>"` (it writes ` — verified <date>: <proof>`), tick done TODOs with `brain note tick`. Never delete the line.
+
+## Parallel agents
+Each agent that writes the vault runs the CLI with `--agent <name>` and first runs `brain note claim "<note>"` for the notes it owns, `brain note release` at the end. A claimed note refuses CLI writes from other agents (exit 9).

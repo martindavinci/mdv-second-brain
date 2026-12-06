@@ -10,7 +10,7 @@ You keep the workspace's Obsidian vault while you work, unasked. Notes are in th
 CLI: `node "${CLAUDE_SKILL_DIR}/../../scripts/brain.js" --session ${CLAUDE_SESSION_ID} <command>` — written `brain <command>` below. When the session context has a `cli:` line, use that one. Always pass `--session`. If `${CLAUDE_SKILL_DIR}` was not substituted, the CLI is `scripts/brain.js` in this plugin's folder.
 
 ## Activation (only when the user asks)
-- Guided (`/brain init` or `$second-brain init`, "attiva brain qui", "attiva brain per questa chat"): run `brain --json init --plan`, then ask ONE round of at most 4 questions with the host's question tool (AskUserQuestion / request_user_input in Codex; else one message, numbered options). Recommended first; skip what the plan answers (`mapped` set → just bind with `brain init <mapped>`).
+- Guided (`/brain init` or `$second-brain init`, "attiva brain qui", "attiva brain per questa chat"): run `brain --json init --plan`, then ask ONE round of at most 4 questions with the host's question tool (AskUserQuestion; request_user_input in Codex; else numbered options). Recommended first; skip what the plan answers (`mapped` set → just bind with `brain init <mapped>`).
   1. What to activate: this folder (recommended) / the parent folder with all its projects (offer when `parentHasRepos`) / only this project, everything inside it (no workspace) / only this chat.
   2. Workspace: new `<defaultName>` (recommended) / an existing one from `workspaces` (only here may other workspace names be shown): the folder joins it.
   3. Vault: common root `<defaultVault>` (recommended) / inside the folder `<insideVault>` / a custom path.
@@ -22,47 +22,47 @@ CLI: `node "${CLAUDE_SKILL_DIR}/../../scripts/brain.js" --session ${CLAUDE_SESSI
 - Quick ("attiva brain con i default", `/brain init --quick` or `$second-brain init --quick`): `brain init --quick --language <code>`, no questions.
 - Off for this chat ("disattiva brain"): `brain detach`.
 End with the line the CLI prints.
-`init` exit 8 (sandbox cannot write the config): give the user the ways out it lists; `--config-here` only if they pick it (unseen outside that folder).
+`init` exit 8 (sandbox): give the user the ways out it prints; `--config-here` only if they pick it.
 Config: only `brain init`/`brain workspace …`, as the user asks; never hand-edit it or drop a setting (e.g. `ignore`) unasked.
 Bootstrap (`/brain bootstrap`, "importa le repo", or `brain status` shows `repos:`): follow `bootstrap.md` next to this file.
 
 ## While you work (level 1, no commit)
-- Your daily section: update it only with `brain checkpoint --status "<where we are>" --next "<next step>" --open "<open points>" --log "<what happened>"` (any subset; ≤ 600 chars), at each meaningful step.
-- Active task or issue: keep `## Status` (≤ 600 chars, rewrite), TODO checkboxes and `## Log` (append) current.
-- Intake: what the user plans, lists or asks for later → `brain task add "<Name>" [--feature "<Feature>"]` now; started → `task move "<Name>" in-progress`; finished and verified → `task done "<Name>"`. Changelog-worthy work (feature, behaviour change, relevant refactor) always gets a card. A decided to-do ("dopo fai X", a list of things to do) is a task; a maybe ("più avanti", "sarebbe bello") is an idea.
+- Your daily section: update it only with `brain checkpoint --status "<where we are>" --next "<next step>" --open "<open points>" --log "<what happened>"` (any one is enough; ≤ 600 chars), at each meaningful step.
+- Active task or issue: keep `## Status` (≤ 600 chars, rewrite), TODO checkboxes and `## Log` (append) current. Edit notes with `brain note append|tick|verify`, not scripts.
+- Intake: what the user plans, lists or asks for later → `brain task add "<Name>" [--feature "<Feature>"]` now (from a note checkbox: `--todo "<Note>"`); started → `task move "<Name>" in-progress`; finished and verified → `task done "<Name>" [--commit <sha>]`; dropped → `task discard "<Name>" --reason "<why>"`. Any board card moves this way. Changelog-worthy work (feature, behaviour change, relevant refactor) always gets a card. A decided to-do ("dopo fai X", a list of things to do) is a task; a maybe ("più avanti", "sarebbe bello") is an idea.
 - Actionable bug or problem → always `brain issue add "<Name>"`. One ordinary bug = one issue, no duplicate task. Unconfirmed observations stay in the daily log.
 - Questions, reads, exploration, trivial touch-ups create nothing.
-- Cards follow the cwd's project only when it has a hub or is a repo; else pass `--project <p>`. `brain <cmd> --help` lists the flags.
+- Cards follow the cwd's project only when it has a hub or is a repo; else pass `--project <p>`.
 - `name taken` → a more specific name (`Payments — Refunds`), never ask.
-- Ideas (idea, "sarebbe bello", "più avanti", a postponed proposal) → `brain idea add "<text>"`, never a card. Decided → `task add …` + `idea promote <id> --to "<Name>"`; dropped → `idea discard <id>`.
-- Spec or plan files written in chat → summary in the feature note (with the path), TODOs in the task; never a full copy.
+- Ideas (a maybe, a postponed proposal) → `brain idea add "<text>"`, never a card. Decided → `task add …` + `idea promote <id> --to "<Name>"`; dropped → `idea discard <id>`.
+- Spec/plan files written in chat → summary in the feature note (with the path), TODOs in the task; never a full copy.
 
 ## When a piece is done (level 2)
-Triggers: task completed, bug fixed, decision taken, the user says a part is finished, `/brain distill` or `$second-brain distill`.
+Triggers: task completed, bug fixed, decision taken, the user says a part is done, `/brain distill` or `$second-brain distill`.
 1. Move the card (`brain task|issue done "<Name>"`).
 2. Distil what lasts, following the vault's WORKFLOW.md:
    - feature note in the project's `Features/` (`brain feature add "<Name>"` when missing): implementation table ✅🟡❌🔒, rules, lessons; `lifecycle` proposed | available | retired, never "completed";
-   - project knowledge (architecture, build/run/release, conventions, gotchas, how-to) → hub `20_Projects/<p>.md` (`brain project add <p>` when missing); a section past the hub budget → `<p> — <Topic>.md` in `20_Projects/<p>/`, linked from the hub;
+   - project knowledge (architecture, build/run/release, conventions, gotchas) → hub `20_Projects/<p>.md` (`brain project add <p>`); past the hub budget → `<p> — <Topic>.md` in `20_Projects/<p>/`, linked from it;
    - post mortem → `brain postmortem add "<title>"` (never append to an older post mortem), fill every section, lessons also into the feature;
    - cross-project finding → one line in `MEMORY.md` or a loose note in `10_Notes/`;
    - stable decision → one line `- YYYY-MM-DD — <choice> → [[note]]` in `DECISIONS.md`, details in the note.
 3. `brain commit -m "<summary>"`. Never push.
 4. At the end of a task run `brain attention`: open questions go in the reply's last lines.
-Cards never point to features: turn each one `brain task sync` reports into a task.
+Cards never point to features: make each one `task sync` reports a task.
 
 ## Reading (context budget)
-Orient with `brain context` → `brain show "<Name>" --section <heading> --max-chars 2000` → `brain search "<text>" [--project <p>] [--type <t>]`; add `--archive` only when the user asks about old work. Never read Home.md, generated indexes, whole dailies or `90_Archive/`. Files reported `oversize:` → distil them: rewrite current truth, group `MEMORY.md` lines into loose notes.
+Orient with `brain context`, then `brain show "<Name>" --section <h>` and `brain search "<text>"` (`--archive` only for old work the user asks about). Never read Home.md, generated indexes, whole dailies or `90_Archive/`. Oversize notes get a `Distil <note>` card. Notes behind the code → `brain audit`, then `brain note verify` what you checked.
 
 ## Rules
 - Read the vault's AGENTS.md, WORKFLOW.md and TOOLS.md once per context before your first write there; they override this skill.
 - Never delete notes. `brain task delete "<Name>" --yes` archives, only when the user asks. Feature notes, hubs and distilled notes are current truth: rewrite obsolete prose. Tasks, issues, post mortems, dailies, `DECISIONS.md`, `MEMORY.md`, `Ideas.md` are history: mark lines, never remove them.
 - Never touch user-written sections, generated files, or `<!-- brain:… -->` sections other than your session section.
-- Isolation: one workspace's content never mentions another workspace (no links, names or summaries anywhere) unless the user asks.
-- Subagents that may write the vault get your exact `cli:` line, `--session` included.
-- Never interrupt a task to ask: queue questions for the end (`brain checkpoint --ask "<question>"`; answered → `brain attention done <id>`); meanwhile use a sensible default and note it.
+- Isolation: one workspace's content never mentions another workspace (no links, names or summaries) unless the user asks.
+- Subagents writing the vault get your `cli:` line plus `--agent <name>`, and `brain note claim` their notes first.
+- Never interrupt a task to ask: queue questions for the end (`brain checkpoint --ask "<question>"`; answered → `brain attention done <id>`); meanwhile use a sensible default and note it. Except one that blocks the work or risks someone's work: ask it now. For other people: `brain question add --to <group>`.
 - Silent: at most one line about the brain (`brain: +N cards, daily <date>`), at the end of a reply: after new cards, a distillation or a commit, and once in your first reply for items `waiting for the user` in the context.
 - Secrets: `brain secret set KEY value`, then write `{{secret:KEY}}` in notes; private prose goes in `<note>.local.md`. `brain commit` exit 5 = a secret found: move it to `secrets.local.md`, put the placeholder, commit again, say so in one line.
-- `brain project relate` when the work confirms it; `project playbook|waive` only when the user agrees (e.g. to a `playbook suggestion`); `project split|merge|rename` only when asked.
+- `brain project relate` when the work confirms it; `playbook|waive` only when the user agrees; `split|merge|rename` only when asked.
 - Before a tag or release: `brain check`; fix what fails or tell the user. A fix that holds for a whole family → one check line in its playbook.
 - Never touch the agent's own memory files (Claude Code memory, Codex memories).
 

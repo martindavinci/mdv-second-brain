@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 — 2026-12-03
+## 0.10.0 — 2026-12-06
 
 - **Planned work becomes cards**: the skill, the vault's WORKFLOW and the session context tell the agent to turn every item the user plans, lists or asks for later into a task card right away, not only a line in a note or the checkpoint. At the end of a task it runs `brain attention` and puts open questions in the reply's last lines; its one line about the brain may say what changed (`brain: +3 cards, daily 2026-12-03`); a post mortem is always a new `brain postmortem add`, never appended to an older one. Existing vaults keep their WORKFLOW.md.
 - **One daily per day**: every checkpoint writes to today's daily, also in a session resumed or compacted days after it started; the session's first section of a new day starts with `- continued from [[<previous day>]]`. The session-start context and the Stop reminder name today's file.

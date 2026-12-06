@@ -119,7 +119,11 @@ function sync(ctx, oversize) {
 function contextLines(oversize, lang) {
   const notes = oversize.filter((x) => !isState(x));
   const out = [];
-  if (notes.length) out.push(`oversize: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'} — a "${wordsOf(lang).prefix} <note>" card on the board for each (none when the user discarded it); distil = rewrite the current truth shorter, move history to a linked note`);
+  if (notes.length) {
+    // the notes by name (up to 5), so the agent knows which ones without opening the board
+    const names = notes.slice(0, 5).map((x) => path.basename(x.file, '.md')).join(', ') + (notes.length > 5 ? `, +${notes.length - 5}` : '');
+    out.push(`oversize: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'} (${names}) — each has or gets at the next index/commit a "${wordsOf(lang).prefix} <note>" card (none when the user discarded it); distil = rewrite the current truth shorter, move history to a linked note`);
+  }
   for (const x of oversize.filter(isState)) out.push(`oversize: ${x.file} (${x.chars}/${x.budget}) — its Status section: rewrite it shorter`);
   return out;
 }

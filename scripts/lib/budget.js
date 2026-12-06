@@ -38,7 +38,10 @@ function check(ctx) {
   for (const file of tasks.itemFiles(ctx.vault)) {
     const body = frontmatter.parse(fs.readFileSync(file, 'utf8')).body;
     const sec = tasks.sectionOf(body, 'Status') || tasks.sectionOf(body, 'Stato');
-    if (sec) over(file, sec.split('\n').slice(1).join('\n').trim().length, b.state);
+    if (sec) {
+      const chars = sec.split('\n').slice(1).join('\n').trim().length;
+      if (chars > b.state) out.push({ file: rel(ctx, file), chars, budget: b.state, kind: 'state' });
+    }
   }
   return out;
 }

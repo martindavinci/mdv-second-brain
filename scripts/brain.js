@@ -704,22 +704,31 @@ function runIndex(env, ctx) {
   const rotated = budget.rotateLogs(ctx);
   const decisions = budget.archiveDecisions(ctx, now, cfg.archiveAfterDays);
   const dailies = require('./lib/daily').rollover(ctx.vault, now, cfg.dailyInboxDays);
+  const oversize = budget.check(ctx);
+  // a card per oversize note; never fails the index or the commit
+  let distil = { created: [], reopened: [], closed: [], warnings: [] };
+  try {
+    distil = require('./lib/distil').sync(ctx, oversize);
+  } catch (e) {
+    distil.warnings.push(e.message);
+  }
   require('./lib/indexes').rebuildIndexes(ctx);
   require('./lib/home').rebuildHome(ctx);
-  const oversize = budget.check(ctx);
   // git only for hubs whose text changed or that were never tracked
   if (!cfg.local && ctx.ws) require('./lib/stale').track(ctx.vault, require('./lib/repos').discover(cfg, ctx.ws, ctx.vault).filter((r) => !r.reason));
   fs.mkdirSync(path.join(ctx.vault, '.brain'), { recursive: true });
   fs.writeFileSync(path.join(ctx.vault, '.brain', 'oversize.json'), JSON.stringify(oversize, null, 2) + '\n');
   state.prune(ctx.vault, stateDirOf(env), now);
   state.markCliWrite(ctx.vault, ctx.sid);
-  return { hubsMoved, hubConflicts, archived: archived.length, ideasArchived, rotated, decisions, dailies: dailies.length, oversize };
+  return { hubsMoved, hubConflicts, archived: archived.length, ideasArchived, rotated, decisions, dailies: dailies.length, oversize, distil };
 }
+
+const distilReport = (d) => [d.created.length && `distil cards added: ${d.created.join(', ')}`, d.reopened.length && `reopened: ${d.reopened.join(', ')}`, d.closed.length && `closed (back within budget): ${d.closed.join(', ')}`, d.warnings.length && `distil warnings: ${d.warnings.join('; ')}`].filter(Boolean).map((x) => `; ${x}`).join('');
 
 function cmdIndex(env) {
   const { ctx } = workspaceCtx(env);
   const r = runIndex(env, ctx);
-  return out(env, r, `index: ${r.archived} cards archived, ${r.ideasArchived} ideas archived, ${r.rotated} logs rotated, ${r.decisions} decisions archived, ${r.dailies} dailies archived${r.hubsMoved ? `, ${r.hubsMoved} hubs moved to 20_Projects/<project>.md` : ''}${r.hubConflicts.length ? `; hub conflict: ${r.hubConflicts.join(', ')} (keep one of 20_Projects/<project>.md and 20_Projects/<project>/<project>.md)` : ''}${r.oversize.length ? `; oversize: ${r.oversize.map((o) => o.file).join(', ')}` : ''}`);
+  return out(env, r, `index: ${r.archived} cards archived, ${r.ideasArchived} ideas archived, ${r.rotated} logs rotated, ${r.decisions} decisions archived, ${r.dailies} dailies archived${r.hubsMoved ? `, ${r.hubsMoved} hubs moved to 20_Projects/<project>.md` : ''}${r.hubConflicts.length ? `; hub conflict: ${r.hubConflicts.join(', ')} (keep one of 20_Projects/<project>.md and 20_Projects/<project>/<project>.md)` : ''}${r.oversize.length ? `; oversize: ${r.oversize.map((o) => o.file).join(', ')}` : ''}${distilReport(r.distil)}`);
 }
 
 // Identity for one commit of this workspace; null = let git resolve it (global, or the host repo's own).

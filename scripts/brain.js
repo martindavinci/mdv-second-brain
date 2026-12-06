@@ -655,6 +655,24 @@ function cmdRecap(env) {
   return out(env, r, recap.text(r, max > 0 ? max : 6000));
 }
 
+// Status notes with open markers, oldest first, with hints from the project's repo: what to check against the code.
+function cmdAudit(env) {
+  const audit = require('./lib/audit');
+  const { name: ws, ctx } = workspaceCtx(env);
+  const { flags } = env;
+  ctx.now = env.now || new Date();
+  const num = (k, d) => {
+    if (str(flags[k]) === undefined) return d;
+    const n = Number(str(flags[k]));
+    if (!(n >= 0)) throw new CliError(2, `bad --${k}: a number`);
+    return n;
+  };
+  const repos = env.cfg.local ? [] : require('./lib/repos').discover(env.cfg, ws, ctx.vault).filter((r) => !r.reason).map((r) => ({ project: r.project, dir: r.dir }));
+  const r = audit.run(ctx, { project: str(flags.project), days: num('days'), max: num('max', 30), repos });
+  const lines = r.length ? [`audit: ${r.length} notes with open markers (oldest first)`, ...r.map(audit.line), 'check each against the code; mark what you checked: brain note verify "<note>" "<line>" --proof "<proof>"; tick done TODOs: brain note tick'] : ['audit: no notes with open markers'];
+  return out(env, r, lines.join('\n'));
+}
+
 function cmdPostmortem(env, sub, args) {
   if (sub !== 'add') throw new CliError(2, 'usage: brain postmortem add <title…> [--project <p>]');
   const { name: ws, ctx } = workspaceCtx(env);
@@ -1033,7 +1051,7 @@ const ERRORS = {
   'empty-question': () => new CliError(2, 'empty question'),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|audit|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1132,6 +1150,9 @@ async function main(argv, io = {}) {
         break;
       case 'checkpoint':
         cmdCheckpoint(env);
+        break;
+      case 'audit':
+        cmdAudit(env);
         break;
       case 'note':
         locked(env, () => cmdNote(env, sub, rest));

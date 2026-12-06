@@ -90,6 +90,7 @@ const FLAGS = {
   'attention snooze': { usage: 'brain attention snooze <id>', flags: { until: '<YYYY-MM-DD> (default tomorrow)' } },
   'attention done': { usage: 'brain attention done <id> (a question was answered)', flags: {} },
   status: { usage: 'brain status', flags: {} },
+  audit: { usage: 'brain audit (status notes with ❌ 🟡 ❓ or open TODOs, oldest first, with repo hints)', flags: { project: LIST.project, days: '<n> only notes not updated for n days', max: '<n> at most n notes (default 30)' } },
   'note append': { usage: 'brain note append "<note>" --section "<heading>" --text "<markdown>" (a missing section is created at the end)', flags: { section: '<heading>', text: '<markdown>', 'text-file': '<path> the text from a file (long or multi-line text)' } },
   'note tick': { usage: 'brain note tick "<note>" "<checkbox text>" (the one open checkbox containing the text)', flags: { section: '<heading> only in this section' } },
   'note verify': { usage: 'brain note verify "<note>" "<line text>" --proof "<proof>" (appends " — verified <date>: <proof>")', flags: { proof: '<text> what shows it: a commit, a test, a file' } },

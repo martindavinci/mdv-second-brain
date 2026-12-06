@@ -193,3 +193,23 @@ test('the cache file is written whole (temp file and rename)', () => {
   fs.writeFileSync(join(dir, 'attention.json'), '{half');
   assert.equal(attention.readCache(m.vault), null);
 });
+
+test('questions_for_another_group_wait_to_be_sent', () => {
+  const m = makeVault();
+  const questions = require('../scripts/lib/questions');
+  const ctx = { ...m.ctx, now: new Date(2026, 10, 1, 10) };
+  assert.deepEqual(ofKind(collect(m), 'questions-to-send'), []);
+  questions.add(ctx, { to: 'Design team', text: 'Which font for the menu?' });
+  questions.add(ctx, { to: 'Design team', text: 'Dark mode too?', project: 'app' });
+  questions.add(ctx, { to: 'QA', text: 'Is the nightly build enough?' });
+  const items = ofKind(collect(m), 'questions-to-send');
+  assert.deepEqual(items.map((i) => i.title), ['2 questions for Design team', '1 question for QA']);
+  const [it] = items;
+  assert.equal(it.severity, 'action');
+  assert.equal(it.ref, 'design team');
+  assert.match(it.detail, /oldest queued 2026-11-01/);
+  assert.match(it.actions.find((a) => a.type === 'copy').value, /--workspace w question export --to "Design team"$/);
+  assert.equal(it.actions.find((a) => a.type === 'open-note').type, 'open-note');
+  questions.done(ctx, { to: 'QA', query: 'nightly' });
+  assert.deepEqual(ofKind(collect(m), 'questions-to-send').map((i) => i.ref), ['design team']);
+});

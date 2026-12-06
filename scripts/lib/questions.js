@@ -89,7 +89,7 @@ function list(ctx, { to } = {}) {
   const want = to ? String(to).toLowerCase() : null;
   return groupFiles(ctx)
     .filter((g) => !want || String(g.data.to).toLowerCase() === want)
-    .flatMap((g) => parse(g.file).filter((q) => q.open).map((q) => ({ to: String(g.data.to), ...q })));
+    .flatMap((g) => parse(g.file).filter((q) => q.open).map((q) => ({ to: String(g.data.to), file: g.file, ...q })));
 }
 
 function done(ctx, { to, query, answer }) {

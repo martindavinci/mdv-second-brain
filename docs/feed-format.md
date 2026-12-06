@@ -91,6 +91,7 @@ Kinds in version 1:
 | `playbook` | action | checks of a playbook the project follows fail |
 | `plugin-behind` | action | a Claude Code plugin is installed at an older version than its repo released |
 | `question` | action | a question an agent session queued for the user |
+| `questions-to-send` | action | open questions for another group (`brain question add --to`), to export and send; one item per group |
 | `stale-hub` | info | the project's note no longer matches its repo (new tags or many commits since it was written) |
 | `playbook-suggestion` | info | the repo looks like a family a playbook describes, but its note does not follow it |
 | `stalled` | info | a task or issue in progress untouched for over 14 days |

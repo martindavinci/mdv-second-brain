@@ -69,7 +69,9 @@ const quote = (s) => (typeof s !== 'string' || !s || UNSAFE.test(s) ? null : `"$
 // branch, tag, remote and plugin names that read the same in every shell and are never an option
 const PLAIN = /^[A-Za-z0-9_][A-Za-z0-9._/+@-]*$/;
 const plain = (s) => (typeof s === 'string' && PLAIN.test(s) ? s : null);
-const arg = (s) => plain(s) || quote(s);
+// an option name written here (`--to`), never a value read from a fact
+const OPTION = /^--[a-z][a-z-]*$/;
+const arg = (s) => plain(s) || (typeof s === 'string' && OPTION.test(s) ? s : quote(s));
 
 function copy(label, parts) {
   return parts.every((p) => p) ? { type: 'copy', label, value: parts.join(' ') } : null;
@@ -300,6 +302,20 @@ function questionItems(vault, brain = () => null) {
   }));
 }
 
+// --- questions for another group (`brain question add --to`), waiting to be exported and sent by the user ---
+
+function outgoingItems(ctx, brain = () => null) {
+  const groups = new Map();
+  for (const q of require('./questions').list(ctx)) {
+    const key = q.to.toLowerCase();
+    const g = groups.get(key) || { to: q.to, n: 0, oldest: q.date, file: q.file };
+    g.n += 1;
+    if (q.date < g.oldest) g.oldest = q.date;
+    groups.set(key, g);
+  }
+  return [...groups].map(([key, g]) => item('questions-to-send', { ref: key, title: `${plural(g.n, 'question')} for ${g.to}`, detail: `oldest queued ${g.oldest}; once sent and answered: brain question done`, actions: [brain('Export', ['question', 'export', '--to', g.to]), openNote('Open note', g.file)] }));
+}
+
 function collectLocal(ctx, cfg, ws, opts = {}) {
   const now = opts.now || new Date();
   const brain = opts.brain || brainCommand({ cli: opts.cli, cfgFile: opts.cfgFile, ws });
@@ -313,6 +329,7 @@ function collectLocal(ctx, cfg, ws, opts = {}) {
   out.push(...pluginItems(repos, opts.home || os.homedir()));
   out.push(...stalledItems(ctx, now));
   out.push(...questionItems(ctx.vault, brain));
+  out.push(...outgoingItems(ctx, brain));
   return out;
 }
 

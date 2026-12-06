@@ -36,6 +36,7 @@ const ATTENTION = [
   ['playbook', (n) => `${n} failing playbook${n === 1 ? '' : 's'}`],
   ['plugin-behind', (n) => `${n} plugin${n === 1 ? '' : 's'} behind`],
   ['question', (n) => `${n} question${n === 1 ? '' : 's'}`],
+  ['questions-to-send', (n) => `questions for ${n} group${n === 1 ? '' : 's'} to send`],
   ['stale-hub', (n) => `${n} outgrown hub${n === 1 ? '' : 's'}`],
   ['playbook-suggestion', (n) => `${n} playbook suggestion${n === 1 ? '' : 's'}`],
   ['stalled', (n) => `${n} stalled item${n === 1 ? '' : 's'}`],

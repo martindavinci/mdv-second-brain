@@ -160,6 +160,7 @@ Each wildcard folder is checked on its own, so a monorepo gets one result per ap
 - failing playbook checks, outgrown hubs, playbook suggestions, items in progress untouched for over 14 days;
 - a Claude Code plugin whose repo is in the workspace and released a newer version than the one installed;
 - questions an agent queued for you with `brain checkpoint --ask`;
+- questions for another group (`brain question add --to`) still to send, with the export command;
 - the vault's own commits, when the oldest one not pushed is more than three days old.
 
 After each turn the Stop hook starts `brain attention --refresh` in the background (detached, silent, at most once every two minutes per workspace) and the result is kept in `.brain/attention.json`; GitHub and the remotes are asked at most every `remoteTtlHours`. The next session starts with one line such as `waiting for the user: 2 to push, 1 draft release, 1 question`, and the agent mentions it once. Each item carries the command to copy (built by the plugin, never run by it). An item keeps its id while it lasts; once solved it leaves the queue, and if it comes back it is new. `brain attention snooze <id>` hides an item until a date; `brain attention done <id>` clears an answered question. Project mode has no queue.

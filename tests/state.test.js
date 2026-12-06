@@ -29,3 +29,9 @@ test('shouldBlock without dirty work never blocks; accepts ISO strings', () => {
 test('a block in an earlier turn does not prevent a block in this turn', () => {
   assert.equal(shouldBlock({ ...s, lastBlockAt: t(10) }, null, t(22), 0), true);
 });
+
+test('writes already reminded about never block again in a later turn; a new write does', () => {
+  const reminded = { ...s, lastBlockAt: t(22), turnStartedAt: t(30) };
+  assert.equal(shouldBlock(reminded, null, t(31), 0), false);
+  assert.equal(shouldBlock({ ...reminded, dirtyAt: t(30.5) }, null, t(31), 0), true);
+});

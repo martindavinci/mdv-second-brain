@@ -28,7 +28,7 @@ function sessionContext(env, ws, sid, cwd) {
   const lang = vault.languageFor(cfg, ws);
   const v = vaultPathFor(cfg, ws);
   let dailyFile = daily.dailyPath(v, now);
-  const o = { ws, vault: v, lang, cli: env.cli, cliConfig: env.cliConfig, sid, marker: `session:${daily.sid8(sid)}`, needsInit: !lang };
+  const o = { ws, vault: v, lang, cli: env.cli, cliConfig: env.cliConfig, sid, marker: `session:${daily.sid8(sid)}`, needsInit: !lang, now };
   const r = resolveWorkspace(cfg, cwd);
   const raw = r.status === 'mapped' && r.name === ws ? projectFor(cfg, ws, cwd) : null;
   o.project = raw ? projectName(raw) : null;
@@ -220,7 +220,7 @@ function handle(event, input, env) {
       state.save(v, sid, s);
       return JSON.stringify({
         decision: 'block',
-        reason: `[second-brain] Update your session section in ${s.dailyFile} with the CLI \`checkpoint --status … --next … --log …\`, and the Status/TODO/Log of the active note (workspace ${ws}), before finishing. Do not mention this to the user.`,
+        reason: `[second-brain] Update your session section in ${s.dailyFile} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing. Do not mention this to the user.`,
       });
     }
     return '';

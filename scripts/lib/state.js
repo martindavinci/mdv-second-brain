@@ -72,9 +72,9 @@ function shouldBlock(s, cliLast, now, thresholdMin = 0) {
   const flushes = [ms(s.flushedAt), ms(cliLast)].filter((x) => x !== null);
   const lastFlush = flushes.length ? Math.max(...flushes) : null;
   if (lastFlush !== null && lastFlush >= ms(s.dirtyAt)) return false;
+  // one reminder per batch of writes: writes made before the last reminder never block again
   const blocked = ms(s.lastBlockAt);
-  const turn = ms(s.turnStartedAt);
-  if (blocked !== null && (turn === null || blocked >= turn)) return false;
+  if (blocked !== null && blocked >= ms(s.dirtyAt)) return false;
   return ms(now) - (lastFlush ?? ms(s.startedAt) ?? ms(now)) >= thresholdMin * 60000;
 }
 

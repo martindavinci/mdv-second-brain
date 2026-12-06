@@ -203,6 +203,9 @@ test('last session checkpoint is injected without its log', () => {
   const c = ctxOf(e.call('session-start', { session_id: 'next-0002-zzzzzz', cwd, source: 'startup' }, 30));
   assert.match(c, /halfway through/);
   assert.doesNotMatch(c, /secret noise/);
+  assert.match(c, /last session checkpoint \(2026-10-21, today — not the current state\):/);
+  const later = ctxOf(e.call('session-start', { session_id: 'third-0003-yyyyyy', cwd, source: 'startup' }, 3 * 24 * 60));
+  assert.match(later, /last session checkpoint \(2026-10-21, 3 days ago — not the current state\):/);
 });
 
 test('resume keeps startedAt and daily file', () => {

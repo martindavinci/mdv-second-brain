@@ -81,17 +81,31 @@ function sessionDays(vault, within) {
   return [...byDate.entries()].filter(([, s]) => s.length).sort((a, b) => b[0].localeCompare(a[0])).map(([date, sessions]) => ({ date, sessions }));
 }
 
-function build(ctx, { period = 'day', date = new Date() } = {}) {
+// Work still open: in progress, then blocked (what a reader outside the vault asks next).
+function openItems(ctx, project) {
+  const items = require('./tasks').listItems(ctx, { project });
+  return items
+    .filter((i) => i.status === 'in-progress' || (i.blocked && !['completed', 'discarded'].includes(i.status)))
+    .sort((a, b) => (a.status === 'in-progress' ? 0 : 1) - (b.status === 'in-progress' ? 0 : 1))
+    .map((i) => ({ name: i.name, kind: i.kind, status: i.status, blocked: i.blocked, project: i.project }));
+}
+
+// With a project: its closed items and open work only; the sessions are left out (dailies are not per project).
+function build(ctx, { period = 'day', date = new Date(), project } = {}) {
   const [from, to] = range(period, date);
   const within = inside(from, to);
-  return { period, from, to, closed: closedItems(ctx.vault, within), days: sessionDays(ctx.vault, within) };
+  const want = project ? String(project).toLowerCase() : null;
+  const closed = closedItems(ctx.vault, within).filter((i) => !want || (i.project && i.project.toLowerCase() === want));
+  return { period, from, to, project: project || null, closed, open: openItems(ctx, project), days: want ? [] : sessionDays(ctx.vault, within) };
 }
 
 // Log lines go first when the text is over budget, then whole sessions from the oldest day.
 function text(r, maxChars = 6000) {
   const render = (withLog) => {
-    const lines = [`recap ${r.from}${r.to !== r.from ? ` → ${r.to}` : ''} (${r.period})`];
+    const lines = [`recap ${r.from}${r.to !== r.from ? ` → ${r.to}` : ''} (${r.period}${r.project ? `, project ${r.project}` : ''})`];
     if (r.closed.length) lines.push(`closed: ${r.closed.length}`, ...r.closed.map((i) => `- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status} ${i.date}`));
+    const open = r.open || [];
+    if (open.length) lines.push(`open: ${open.length}`, ...open.map((i) => `- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status}${i.blocked ? ', blocked' : ''}`));
     for (const d of r.days) {
       lines.push(d.date);
       for (const s of d.sessions) {
@@ -99,7 +113,7 @@ function text(r, maxChars = 6000) {
         if (withLog) lines.push(...s.log.map((l) => `  - ${l}`));
       }
     }
-    if (!r.closed.length && !r.days.length) lines.push('nothing recorded');
+    if (!r.closed.length && !open.length && !r.days.length) lines.push('nothing recorded');
     return lines.join('\n');
   };
   let out = render(true);

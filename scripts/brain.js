@@ -650,9 +650,47 @@ function cmdRecap(env) {
     date = parseYmd(str(flags.date));
     if (!date) throw new CliError(2, 'bad --date: use YYYY-MM-DD');
   }
-  const r = recap.build(ctx, { period, date });
+  const r = recap.build(ctx, { period, date, project: str(flags.project) });
   const max = Number(str(flags['max-chars']) || 6000);
   return out(env, r, recap.text(r, max > 0 ? max : 6000));
+}
+
+// Questions for another group: queued while working, exported as markdown to send.
+function cmdQuestion(env, sub, args) {
+  const questions = require('./lib/questions');
+  const { name: ws, ctx } = workspaceCtx(env);
+  const { flags } = env;
+  ctx.now = env.now || new Date();
+  const to = () => requireArg(str(flags.to), '--to <group>');
+  switch (sub) {
+    case 'add': {
+      const r = questions.add(ctx, { to: to(), text: requireArg(args.join(' '), 'question'), project: cwdProject(env, ws) });
+      return out(env, r, `question for ${r.to} queued → ${rel(ctx, r.file)}`);
+    }
+    case 'list': {
+      const all = questions.list(ctx, { to: str(flags.to) });
+      if (!all.length) return out(env, all, 'no open questions');
+      const groups = [...new Set(all.map((q) => q.to))];
+      return out(env, all, groups.flatMap((g) => {
+        const qs = all.filter((q) => q.to === g);
+        return [`${g}: ${qs.length} open`, ...qs.map((q) => `- ${q.date} — ${q.text}${q.project ? ` (${q.project})` : ''}`)];
+      }).join('\n'));
+    }
+    case 'export': {
+      const md = questions.exportText(ctx, { to: to() });
+      if (!str(flags.out)) return out(env, { markdown: md }, md.trimEnd());
+      const file = path.resolve(env.cwd, str(flags.out));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, md);
+      return out(env, { file }, `written: ${file}`);
+    }
+    case 'done': {
+      const r = questions.done(ctx, { to: to(), query: requireArg(args.join(' '), 'question text'), answer: str(flags.answer) });
+      return out(env, r, `answered: ${r.line}`);
+    }
+    default:
+      throw new CliError(2, `unknown question command: ${sub}`);
+  }
 }
 
 // Status notes with open markers, oldest first, with hints from the project's repo: what to check against the code.
@@ -1049,9 +1087,10 @@ const ERRORS = {
   'unknown-item': (e) => new CliError(2, `no item ${e.id} in the queue: brain attention lists them`),
   'not-a-question': (e) => new CliError(2, `attention done is only for questions: a ${e.kind} item leaves the queue once it is solved; snooze it instead`),
   'empty-question': () => new CliError(2, 'empty question'),
+  'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|audit|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|question|audit|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1150,6 +1189,9 @@ async function main(argv, io = {}) {
         break;
       case 'checkpoint':
         cmdCheckpoint(env);
+        break;
+      case 'question':
+        locked(env, () => cmdQuestion(env, sub, rest));
         break;
       case 'audit':
         cmdAudit(env);

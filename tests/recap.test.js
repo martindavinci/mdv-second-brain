@@ -58,3 +58,17 @@ test('cli recap --week --date prints the period', async () => {
   assert.match(o.text(), /closed: 4\n- issue Crash \(alpha\) — completed 2026-10-30/);
   assert.match(o.text(), /2026-10-30\n- 08:00 — Session: release out\n  - 08:30 tagged v1/);
 });
+
+test('recap --project keeps that project only, drops the sessions and lists its open work', () => {
+  const { ctx, vault: v } = fixture();
+  write(join(v, '20_Projects', 'beta', 'Tasks', 'Beta done.md'), item('task', 'completed', '2026-10-29', 'beta'));
+  write(join(v, '20_Projects', 'beta', 'Tasks', 'Beta stuck.md'), '---\ntype: task\nstatus: todo\nblocked: true\nproject: "[[beta]]"\n---\n# x\n');
+  const r = recap.build(ctx, { period: 'week', date: new Date(2026, 9, 30), project: 'beta' });
+  assert.deepEqual(r.closed.map((i) => i.name), ['Beta done']);
+  assert.deepEqual(r.days, []);
+  assert.deepEqual(r.open.map((i) => [i.name, i.status, i.blocked]), [['Beta stuck', 'todo', true]]);
+  const all = recap.build(ctx, { period: 'week', date: new Date(2026, 9, 30) });
+  assert.deepEqual(all.open.map((i) => i.name), ['Open', 'Beta stuck']);
+  assert.match(recap.text(all), /open: 2\n- task Open \(alpha\) — in-progress\n- task Beta stuck \(beta\) — todo, blocked/);
+  assert.match(recap.text(r), /recap 2026-10-26 → 2026-11-01 \(week, project beta\)/);
+});

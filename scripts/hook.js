@@ -184,7 +184,7 @@ function handle(event, input, env) {
       vault.ensureVault(cfg, active.name, { cfgFile: env.cfgFile });
       state.update(active.vault, sid, active.name, now, (s) => (s.turnStartedAt = now.toISOString()));
     }
-    // the turn starts in every workspace this session touched, so Stop can block once per turn in each
+    // the turn starts in every workspace this session touched (Stop itself reminds once per batch of writes, see shouldBlock)
     const { vaultPathFor } = require('./lib/config');
     for (const ws of (idx && idx.workspaces) || []) {
       if (ws === active.name || !cfg.workspaces[ws]) continue;

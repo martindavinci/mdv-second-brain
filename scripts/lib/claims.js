@@ -26,6 +26,8 @@ function write(vault, data) {
 }
 
 const live = (c, now) => c && new Date(c.until).getTime() > now.getTime();
+// agent ids compare without case: `Helper` and `helper` are one agent
+const other = (c, agent) => String(c.agent).toLowerCase() !== String(agent || MAIN).toLowerCase();
 
 function claimedError(c) {
   const e = new Error('claimed');
@@ -38,14 +40,14 @@ function claimedError(c) {
 // Throws `claimed` when another agent holds the note now.
 function check(vault, note, agent = MAIN, now = new Date()) {
   const c = read(vault)[keyOf(vault, note)];
-  if (live(c, now) && c.agent !== (agent || MAIN)) throw claimedError(c);
+  if (live(c, now) && other(c, agent)) throw claimedError(c);
 }
 
 function claim(vault, note, agent = MAIN, { minutes = DEFAULT_MINUTES, now = new Date() } = {}) {
   return lock.withLock(vault, () => {
     const data = read(vault);
     const key = keyOf(vault, note);
-    if (live(data[key], now) && data[key].agent !== (agent || MAIN)) throw claimedError(data[key]);
+    if (live(data[key], now) && other(data[key], agent)) throw claimedError(data[key]);
     for (const [k, c] of Object.entries(data)) if (!live(c, now)) delete data[k];
     data[key] = { file: relOf(vault, note), agent: agent || MAIN, until: new Date(now.getTime() + minutes * 60000).toISOString() };
     write(vault, data);
@@ -59,7 +61,7 @@ function release(vault, note, agent = MAIN, now = new Date()) {
     const key = keyOf(vault, note);
     const c = data[key];
     if (!c) return false;
-    if (live(c, now) && c.agent !== (agent || MAIN)) throw claimedError(c);
+    if (live(c, now) && other(c, agent)) throw claimedError(c);
     delete data[key];
     write(vault, data);
     return true;

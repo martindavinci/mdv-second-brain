@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { join } = require('node:path');
-const { read, makeVault, io } = require('./helpers');
+const { read, write, makeVault, io } = require('./helpers');
 const questions = require('../scripts/lib/questions');
 const frontmatter = require('../scripts/lib/frontmatter');
 const { main } = require('../scripts/brain');
@@ -23,7 +23,7 @@ test('questions for a group go to one note per group, open lines with date and p
   const { data, body } = frontmatter.parse(read(a.file));
   assert.equal(data.type, 'questions');
   assert.equal(data.to, 'Data team');
-  assert.match(body, /# Questions — Data team\n\n- \[ \] 2026-06-02 — Which field holds the \[\[Order\|order\]\] date\? \(shop\)\n- \[ \] 2026-06-02 — Are refunds in the same table\?\n/);
+  assert.match(body, /# Questions — Data team\n\n- \[ \] 2026-06-02 — Which field holds the \[\[Order\|order\]\] date\? · project: shop\n- \[ \] 2026-06-02 — Are refunds in the same table\?\n/);
   assert.deepEqual(questions.list(ctx, {}).map((q) => [q.to, q.text]), [
     ['Data team', 'Which field holds the [[Order|order]] date?'],
     ['Data team', 'Are refunds in the same table?'],
@@ -38,7 +38,7 @@ test('done ticks one question and keeps the answer; export is self-contained mar
   questions.add(ctx, { to: 'Data team', text: 'Are refunds in the same table?' });
   questions.add(ctx, { to: 'Data team', text: 'Who owns the export job?', project: 'shop' });
   const d = questions.done(ctx, { to: 'Data team', query: 'refunds', answer: 'yes, flag column' });
-  assert.match(d.line, /^- \[x\] 2026-06-02 — Are refunds in the same table\? → yes, flag column$/);
+  assert.match(d.line, /^- \[x\] 2026-06-02 — Are refunds in the same table\? · answer: yes, flag column$/);
   assert.equal(questions.list(ctx, { to: 'Data team' }).length, 2);
   const md = questions.exportText(ctx, { to: 'Data team' });
   assert.equal(md, '# Questions for Data team — 2026-06-02\n\n## shop\n\n1. Which field holds the order date?\n2. Who owns the export job?\n');
@@ -71,4 +71,34 @@ test('cli question add / list / export --out / done', async () => {
   r = await run(['done', 'API versioned', '--to', 'Backend', '--answer', 'v2']);
   assert.equal(r.code, 0, r.err);
   assert.match((await run(['list'])).out, /no open questions/);
+});
+
+test('questions with parentheses or arrows stay whole; CRLF notes, case twins and a taken file name', () => {
+  const { ctx, vault: v } = setup();
+  questions.add(ctx, { to: 'Ops', text: 'Which export format (CSV or PDF)?' });
+  questions.add(ctx, { to: 'Ops', text: 'Does state A → B need a migration?', project: 'shop' });
+  assert.deepEqual(questions.list(ctx, { to: 'Ops' }).map((q) => [q.text, q.project]), [
+    ['Which export format (CSV or PDF)?', null],
+    ['Does state A → B need a migration?', 'shop'],
+  ]);
+  const f = join(v, '10_Notes', 'Questions — Ops.md');
+  write(f, read(f).replace(/\n/g, '\r\n'));
+  assert.equal(questions.list(ctx, { to: 'ops' }).length, 2);
+  questions.add(ctx, { to: 'ops', text: 'Third?' });
+  assert.match(read(f), /need a migration\? · project: shop\r\n- \[ \] 2026-06-02 — Third\?\r\n$/);
+  write(join(v, '10_Notes', 'Ops twin.md'), '---\ntype: questions\nto: OPS\n---\n# twin\n\n- [ ] 2026-06-01 — Only in the twin?\n');
+  questions.done(ctx, { to: 'Ops', query: 'only in the twin', answer: 'yes' });
+  assert.match(read(join(v, '10_Notes', 'Ops twin.md')), /- \[x\] 2026-06-01 — Only in the twin\? · answer: yes/);
+  write(join(v, '10_Notes', 'Questions — Legal.md'), '# my own note\n');
+  assert.throws(() => questions.add(ctx, { to: 'Legal', text: 'x?' }), (e) => e.message === 'questions-file-taken' && e.file === '10_Notes/Questions — Legal.md');
+});
+
+test('a claimed questions note refuses other agents', () => {
+  const claims = require('../scripts/lib/claims');
+  const { ctx } = setup();
+  const a = questions.add(ctx, { to: 'Ops', text: 'First?' });
+  claims.claim(ctx.vault, a.file, 'helper', { now: ctx.now });
+  assert.throws(() => questions.add(ctx, { to: 'Ops', text: 'Second?' }), /claimed/);
+  assert.throws(() => questions.done(ctx, { to: 'Ops', query: 'first' }), /claimed/);
+  questions.add({ ...ctx, agent: 'helper' }, { to: 'Ops', text: 'Second?' });
 });

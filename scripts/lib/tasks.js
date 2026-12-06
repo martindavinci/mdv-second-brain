@@ -70,6 +70,38 @@ function findNote(vault, name) {
   return lookup(scanNotes(vault), name);
 }
 
+// Every note a name could mean (two projects may each hold a `MEMORY.md`): the files under the first key that matches.
+function findNotes(vault, name) {
+  const all = new Map();
+  const walk = (dir, top) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!(top && SKIP_TOP.has(e.name))) walk(full, false);
+      } else if (e.name.endsWith('.md')) {
+        const k = lower(nameOf(e.name));
+        all.set(k, [...(all.get(k) || []), full]);
+      }
+    }
+  };
+  walk(vault, true);
+  const keys = [String(name)];
+  for (const f of [noteName, legacyNoteName]) {
+    try {
+      keys.push(f(name));
+    } catch {}
+  }
+  for (const k of keys) if (all.has(lower(k))) return all.get(lower(k));
+  return [];
+}
+
 // Files in every Tasks/ and Issues/ folder (10_Notes and each project).
 function itemFiles(vault, kinds = ITEM_KINDS) {
   const dirs = [];
@@ -397,25 +429,39 @@ function checkShas(commits) {
   return shas;
 }
 
-// A card of a note that is not a task or issue (a spec, a loose note): only the card moves lanes, on its own board;
-// the note keeps its frontmatter, except a `status:` it already has.
+// A card of a note that is not a task or issue (a spec, a loose note): only the card moves lanes, on every board that
+// holds it (a link by name or by path); the note keeps its frontmatter, except a `status:` it already has (never on
+// features and hubs, whose status means something else).
 function moveCardOnly(ctx, file, note, kind, status) {
   const canon = nameOf(file);
+  const want = lower(canon);
   const list = openBoards(ctx);
+  let moved = 0;
   for (const pb of list) {
-    const removed = board.removeCardByLink(pb.B, canon);
-    if (!removed) continue;
-    const lines = removed.lines.slice();
-    lines[0] = board.cardLine({ checked: status === 'completed', text: removed.text });
-    board.appendCardLines(board.ensureStatusLane(pb.B, status), lines);
-    saveBoards(list);
-    if (kind !== 'feature' && note.data.status !== undefined && note.data.status !== status) {
-      fs.writeFileSync(file, frontmatter.setKeys(note.raw, { status, ...(note.data.updated !== undefined ? { updated: today(ctx) } : {}) }));
+    for (;;) {
+      let hit = null;
+      for (const lane of pb.B.lanes) {
+        const c = board.cards(lane).find((x) => x.link && (lower(x.link) === want || lower(x.link.split('/').pop()) === want));
+        if (c) {
+          hit = { lane, c };
+          break;
+        }
+      }
+      if (!hit || board.laneStatus(hit.lane.title) === status) break;
+      const lines = hit.lane.lines.splice(hit.c.index, board.cardSpan(hit.lane, hit.c.index) - hit.c.index);
+      lines[0] = board.cardLine({ checked: status === 'completed', text: hit.c.text });
+      board.appendCardLines(board.ensureStatusLane(pb.B, status), lines);
+      moved++;
     }
-    afterWrite(ctx);
-    return { name: canon, file, cardOnly: kind };
+    for (const lane of pb.B.lanes) if (board.cards(lane).some((x) => x.link && lower(x.link.split('/').pop()) === want)) moved = moved || -1;
   }
-  throw new Error('not-an-item');
+  if (!moved) throw new Error('not-an-item');
+  saveBoards(list);
+  if (!['feature', 'project'].includes(kind) && note.data.status !== undefined && note.data.status !== status) {
+    fs.writeFileSync(file, frontmatter.setKeys(note.raw, { status, ...(note.data.updated !== undefined ? { updated: today(ctx) } : {}) }));
+  }
+  afterWrite(ctx);
+  return { name: canon, file, cardOnly: kind };
 }
 
 // done on a card linked to a note section: the matching open checkbox there is ticked (title first, then file name).
@@ -445,7 +491,10 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   claims.check(ctx.vault, found, ctx.agent, ctx.now || new Date());
   const note = readNote(found);
   const kind = kindOf(found, note.data);
-  if (!ITEM_KINDS.includes(kind)) return moveCardOnly(ctx, found, note, kind, status);
+  if (!ITEM_KINDS.includes(kind)) {
+    if (shas.length || String(reason || '').trim()) throw new Error('card-only-flags');
+    return moveCardOnly(ctx, found, note, kind, status);
+  }
   const file = found;
   const canon = nameOf(file);
   const list = openBoards(ctx);
@@ -614,7 +663,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 }
 
 module.exports = {
-  KINDS, ITEM_KINDS, planItem, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, itemFiles, readNote, writeNote,
+  KINDS, ITEM_KINDS, planItem, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, todoLink, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

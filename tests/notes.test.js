@@ -116,3 +116,51 @@ test('a note claimed by another agent refuses writes until released or expired',
   claims.release(ctx.vault, file, 'writer-b', later);
   assert.deepEqual(claims.list(ctx.vault, later), []);
 });
+
+test('CRLF notes: sections and checkboxes are found, inserted lines keep CRLF', () => {
+  const { ctx, file } = setup();
+  write(file, SPEC.replace(/\n/g, '\r\n'));
+  notes.append(ctx, 'Exporter spec', { section: 'TODO', text: '- [ ] PDF margins' });
+  notes.tick(ctx, 'Exporter spec', 'PDF fonts');
+  notes.verify(ctx, 'Exporter spec', 'CSV writer', { proof: 'ok' });
+  const text = read(file);
+  assert.match(text, /- \[x\] Done thing\r\n- \[ \] PDF margins\r\n\r\n## Notes\r\n/);
+  assert.match(text, /- \[x\] PDF fonts\r\n/);
+  assert.match(text, /\| CSV writer \| 🟡 — verified 2026-06-02: ok \|\r\n/);
+  assert.match(text, /updated: 2026-06-02/);
+  assert.equal(text.match(/## TODO/g).length, 1);
+  assert.doesNotMatch(text.replace(/\r\n/g, ''), /\n/, 'no bare LF added');
+  notes.append(ctx, 'Exporter spec', { section: 'Lessons', text: 'one' });
+  assert.match(read(file), /<!-- \/brain:gen -->\r\n\r\n## Lessons\r\n\r\none\r\n$/);
+});
+
+test('headings inside code blocks are not sections; checkboxes there are not ticked', () => {
+  const { ctx, file } = setup();
+  write(file, '# Setup note\n\n## Setup\n```bash\n# install deps\nnpm i\n- [ ] not a box\n```\nafter\n\n## Next\n');
+  notes.append(ctx, 'Exporter spec', { section: 'Setup', text: '- x' });
+  assert.match(read(file), /```\nafter\n- x\n\n## Next/);
+  assert.throws(() => notes.tick(ctx, 'Exporter spec', 'not a box'), /no-match/);
+});
+
+test('a heading only inside a brain section is refused; an unclosed marker hides nothing', () => {
+  const { ctx, file } = setup();
+  write(file, '# N\n\n<!-- brain:x -->\n## Owned\n- a\n<!-- /brain:x -->\n');
+  assert.throws(() => notes.append(ctx, 'Exporter spec', { section: 'Owned', text: 'x' }), /protected/);
+  write(file, '# N\n\n<!-- brain:x -->\n## Mine\n- [ ] free box\n');
+  notes.tick(ctx, 'Exporter spec', 'free box');
+  assert.match(read(file), /- \[x\] free box/);
+});
+
+test('verify keeps $ patterns and escapes a pipe inside a table cell', () => {
+  const { ctx, file } = setup();
+  notes.verify(ctx, 'Exporter spec', 'CSV writer', { proof: "ran echo $'x' $& and a|b" });
+  assert.match(read(file), /\| CSV writer \| 🟡 — verified 2026-06-02: ran echo \$'x' \$& and a\\|b \|\n\| PDF writer/);
+});
+
+test('a name two notes share is refused; a vault-relative path picks one', () => {
+  const { ctx, vault: v } = setup();
+  write(join(v, '20_Projects', 'alpha', 'Exporter spec.md'), '# other\n\n## TODO\n- [ ] other box\n');
+  assert.throws(() => notes.tick(ctx, 'Exporter spec', 'other box'), (e) => e.message === 'ambiguous-note' && e.files.length === 2);
+  notes.tick(ctx, '20_Projects/alpha/Exporter spec', 'other box');
+  assert.match(read(join(v, '20_Projects', 'alpha', 'Exporter spec.md')), /- \[x\] other box/);
+});

@@ -24,9 +24,9 @@ test('an oversize note gets one Distil card in its project, once', () => {
   const r = distil.sync(ctx, budget.check(ctx));
   assert.deepEqual(r.created, ['Distil alpha']);
   const card = join(v, '20_Projects', 'alpha', 'Tasks', 'Distil alpha.md');
-  assert.equal(fm(card).distils, '[[alpha]]');
+  assert.equal(fm(card).distils, '[[20_Projects/alpha]]');
   assert.equal(fm(card).status, 'todo');
-  assert.match(read(card), /## Status\n\d+\/100 chars: \[\[alpha\]\] is over budget/);
+  assert.match(read(card), /## Status\n\d+\/100 chars: \[\[20_Projects\/alpha\|alpha\]\] is over budget/);
   assert.match(read(board), /\[\[Distil alpha\]\]/);
   assert.deepEqual(distil.sync(ctx, budget.check(ctx)).created, []);
   tasks.moveItem(ctx, 'Distil alpha', 'in-progress');
@@ -65,7 +65,7 @@ test('MEMORY.md gets a workspace-root card; Italian vaults say Distilla; Status 
   const r = distil.sync(ctx, over);
   assert.deepEqual(r.created, ['Distilla MEMORY']);
   assert.ok(fs.existsSync(join(v, '10_Notes', 'Tasks', 'Distilla MEMORY.md')));
-  assert.match(read(join(v, '10_Notes', 'Tasks', 'Distilla MEMORY.md')), /## Stato\n\d+\/1500 caratteri: \[\[MEMORY\]\] supera il limite/);
+  assert.match(read(join(v, '10_Notes', 'Tasks', 'Distilla MEMORY.md')), /## Stato\n\d+\/1500 caratteri: \[\[MEMORY\|MEMORY\]\] supera il limite/);
 });
 
 test('context lines: one line for the notes, one per oversize Status section', () => {
@@ -75,10 +75,12 @@ test('context lines: one line for the notes, one per oversize Status section', (
     { file: '10_Notes/Tasks/X.md', chars: 700, budget: 600, kind: 'state' },
   ], 'en');
   assert.deepEqual(lines, [
-    'oversize: 2 notes — each has a "Distil <note>" card on the board; distil = rewrite the current truth shorter, move history to a linked note',
+    'oversize: 2 notes — a "Distil <note>" card on the board for each (none when the user discarded it); distil = rewrite the current truth shorter, move history to a linked note',
     'oversize: 10_Notes/Tasks/X.md (700/600) — its Status section: rewrite it shorter',
   ]);
-  assert.match(distil.contextLines([{ file: 'a.md', chars: 2, budget: 1 }], 'it')[0], /1 note — each has a "Distilla <note>" card/);
+  assert.match(distil.contextLines([{ file: 'a.md', chars: 2, budget: 1 }], 'it')[0], /1 note — a "Distilla <note>" card on the board for each/);
+  // an old oversize.json has no kind: a card's Status section is still told apart
+  assert.deepEqual(distil.contextLines([{ file: '20_Projects/p/Tasks/T.md', chars: 9, budget: 6 }], 'en'), ['oversize: 20_Projects/p/Tasks/T.md (9/6) — its Status section: rewrite it shorter']);
 });
 
 test('brain index adds the cards and says so; context names them in one line', async () => {
@@ -95,5 +97,35 @@ test('brain index adds the cards and says so; context names them in one line', a
   assert.match(o.text(), /distil cards added: Distil alpha/);
   const c = io();
   await main(['--config', m.cfgFile, 'context'], { cwd: m.code, ...c });
-  assert.match(c.text(), /oversize: 1 note — each has a "Distil <note>" card on the board/);
+  assert.match(c.text(), /oversize: 1 note — a "Distil <note>" card on the board for each/);
+});
+
+test('same-named oversize notes in two projects get one card each; a taken name and an archived discard', () => {
+  const { ctx, vault: v } = setup();
+  write(join(v, '20_Projects', 'alpha.md'), '# alpha\n');
+  for (const p of ['alpha', 'beta']) write(join(v, '20_Projects', p, 'Architecture.md'), '# Architecture\n' + 'a'.repeat(300));
+  write(join(v, '10_Notes', 'Distil MEMORY.md'), '# my own note with that name\n');
+  write(join(v, 'MEMORY.md'), '# Memory\n' + 'm'.repeat(2000));
+  const r = distil.sync(ctx, budget.check(ctx));
+  assert.deepEqual(r.created.sort(), ['Distil Architecture (alpha)', 'Distil Architecture (beta)', 'Distil MEMORY (card)']);
+  assert.deepEqual(r.warnings, []);
+  assert.deepEqual(distil.sync(ctx, budget.check(ctx)).created, []);
+  // a discarded card that was archived still means no
+  tasks.moveItem(ctx, 'Distil MEMORY (card)', 'discarded');
+  tasks.moveToArchive(ctx, join(v, '10_Notes', 'Tasks', 'Distil MEMORY (card).md'));
+  assert.deepEqual(distil.sync(ctx, budget.check(ctx)).created, []);
+});
+
+test('brain commit says which Distil cards it added', async () => {
+  const { io } = require('./helpers');
+  const { main } = require('../scripts/brain');
+  const { loadConfig, saveConfig } = require('../scripts/lib/config');
+  const m = makeVault();
+  const cfg = loadConfig(m.cfgFile);
+  cfg.budgets = { ...cfg.budgets, hub: 100 };
+  saveConfig(cfg, m.cfgFile);
+  write(join(m.vault, '20_Projects', 'alpha.md'), '# alpha\n' + 'h'.repeat(200));
+  const o = io();
+  assert.equal(await main(['--config', m.cfgFile, 'commit', '-m', 'x'], { cwd: m.code, ...o }), 0, o.errText());
+  assert.match(o.text(), /^distil cards added: Distil alpha\n/);
 });

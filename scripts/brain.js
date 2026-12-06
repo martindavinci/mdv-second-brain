@@ -141,6 +141,7 @@ function cmdItems(env, kind, sub, args) {
       const project = cwdProject(env, ws);
       if (flags['dry-run']) {
         const p = tasks.planItem(ctx, kind, { title, project });
+        if (str(flags.todo)) tasks.todoLink(ctx, str(flags.todo));
         const warning = routingWarning(env, ws);
         const lines = [`would add ${kind} "${p.title}" → ${rel(ctx, p.file)} (${project ? `project ${project}` : 'workspace root'})`];
         if (p.title !== p.name) lines.push(`name: ${p.name} (title kept: ${p.title})`);
@@ -168,6 +169,8 @@ function cmdItems(env, kind, sub, args) {
     case 'done':
     case 'discard': {
       const status = sub === 'move' ? requireArg(args[1], 'status') : sub === 'done' ? 'completed' : 'discarded';
+      if ([].concat(flags.commit === undefined ? [] : flags.commit).some((c) => typeof c !== 'string' || !c)) throw new CliError(2, '--commit needs a sha');
+      if (flags.reason === true) throw new CliError(2, '--reason needs a text');
       const r = tasks.moveItem(ctx, itemName(), status, { commits: list(flags.commit), reason: str(flags.reason) });
       return out(env, r, moveReport(r, status));
     }
@@ -700,6 +703,7 @@ function cmdAudit(env) {
   const { flags } = env;
   ctx.now = env.now || new Date();
   const num = (k, d) => {
+    if (flags[k] === true) throw new CliError(2, `--${k} needs a number`);
     if (str(flags[k]) === undefined) return d;
     const n = Number(str(flags[k]));
     if (!(n >= 0)) throw new CliError(2, `bad --${k}: a number`);
@@ -811,7 +815,10 @@ function cmdCommit(env) {
   const secrets = require('./lib/secrets');
   const msg = requireArg(str(env.flags.m) || str(env.flags.message), '-m <message>');
   const { name, ctx } = workspaceCtx(env);
-  runIndex(env, ctx);
+  // what the index did that needs a word (distil cards) is said before the commit result
+  const idx = runIndex(env, ctx);
+  const said = distilReport(idx.distil).replace(/^; /, '').split('; ').filter(Boolean);
+  if (said.length && !env.flags.json) env.stdout.write(said.join('\n') + '\n');
   const repo = vault.repoFor(env.cfg, name, ctx.vault);
   if (!repo) return out(env, { committed: false, reason: 'git-disabled' }, 'git disabled');
   if (!git.available()) return out(env, { committed: false, reason: 'git-unavailable' }, 'git unavailable');
@@ -949,10 +956,23 @@ function attentionCommand(env, sub, args) {
   }
 }
 
-const hhmmOf = (iso) => {
+// HH:MM, with the date when it is not today
+const hhmmOf = (iso, now = new Date()) => {
   const d = new Date(iso);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return require('./lib/names').ymd(d) === require('./lib/names').ymd(now) ? t : `${require('./lib/names').ymd(d)} ${t}`;
 };
+
+// The text of --text-file: UTF-8 (a BOM dropped) or UTF-16 with its BOM (what Windows PowerShell writes); binary refused.
+function readTextFile(file) {
+  const buf = fs.readFileSync(file);
+  let text;
+  if (buf[0] === 0xff && buf[1] === 0xfe) text = buf.subarray(2).toString('utf16le');
+  else if (buf[0] === 0xfe && buf[1] === 0xff) text = Buffer.from(buf.subarray(2)).swap16().toString('utf16le');
+  else text = buf.toString('utf8').replace(/^﻿/, '');
+  if (text.includes('\0')) throw new CliError(2, `--text-file: ${file} is not a text file (UTF-8 or UTF-16 with a BOM)`);
+  return text;
+}
 
 // Small edits to one note (append, tick, verify) and claims on notes for agents working in parallel.
 function cmdNote(env, sub, args) {
@@ -968,7 +988,7 @@ function cmdNote(env, sub, args) {
     case 'append': {
       const section = requireArg(str(flags.section), '--section <heading>');
       let text = str(flags.text);
-      if (str(flags['text-file'])) text = fs.readFileSync(path.resolve(env.cwd, str(flags['text-file'])), 'utf8');
+      if (str(flags['text-file'])) text = readTextFile(path.resolve(env.cwd, str(flags['text-file'])));
       requireArg(text, '--text <markdown> or --text-file <path>');
       const r = notes.append(ctx, name(), { section, text });
       return out(env, r, `appended to ${path.basename(r.file, '.md')}#${section}${r.created ? ' (new section)' : ''}`);
@@ -985,9 +1005,9 @@ function cmdNote(env, sub, args) {
     case 'claim': {
       const file = notes.resolve(ctx, name());
       const minutes = Number(str(flags.minutes) || claims.DEFAULT_MINUTES);
-      if (!(minutes > 0)) throw new CliError(2, 'bad --minutes: a number above 0');
+      if (!(minutes > 0 && minutes <= 10080)) throw new CliError(2, 'bad --minutes: from 1 to 10080 (a week)');
       const c = claims.claim(ctx.vault, file, agent, { minutes, now });
-      return out(env, c, `claimed ${c.file} for ${c.agent} until ${hhmmOf(c.until)}`);
+      return out(env, c, `claimed ${c.file} for ${c.agent} until ${hhmmOf(c.until, now)}`);
     }
     case 'release': {
       const file = notes.resolve(ctx, name());
@@ -996,7 +1016,7 @@ function cmdNote(env, sub, args) {
     }
     case 'claims': {
       const all = claims.list(ctx.vault, now);
-      return out(env, all, all.length ? all.map((c) => `- ${c.file} — ${c.agent} until ${hhmmOf(c.until)}`).join('\n') : 'no claims');
+      return out(env, all, all.length ? all.map((c) => `- ${c.file} — ${c.agent} until ${hhmmOf(c.until, now)}`).join('\n') : 'no claims');
     }
     default:
       throw new CliError(2, `unknown note command: ${sub}`);
@@ -1064,6 +1084,9 @@ const ERRORS = {
   ambiguous: (e) => new CliError(2, `several lines match "${e.query}": ${e.matches.join('; ')} — give more of the text`),
   'no-section': (e) => new CliError(2, `no section "${e.section}"`),
   'bad-sha': (e) => new CliError(2, `bad commit "${e.sha}": 7 to 40 hex characters`),
+  'ambiguous-note': (e) => new CliError(2, `several notes have that name: ${e.files.join(', ')} — give the vault-relative path`),
+  'card-only-flags': () => new CliError(2, '--commit and --reason are for tasks and issues; this card belongs to another kind of note'),
+  'questions-file-taken': (e) => new CliError(2, `${e.file} exists and is not a questions note: rename it, or add type: questions and to: <group> to its frontmatter`),
   'todo-not-found': (e) => new CliError(2, `--todo: no note named "${e.note}"`),
   'bad-status': () => new CliError(2, 'bad status: use todo | in-progress | completed | discarded'),
   'bad-kind': () => new CliError(2, 'bad kind'),

@@ -1,7 +1,7 @@
 'use strict';
 // Small edits to any note, so an agent never needs a script to change one line: append to a section, tick a
-// checkbox, mark a line verified. Never removes or reorders a line; never touches <!-- brain:… --> sections,
-// generated files, boards, Home.md or the archive.
+// checkbox, mark a line verified. Never removes or reorders a line; never touches <!-- brain:… --> sections, code
+// blocks, generated files, boards, Home.md or the archive. Line endings are kept (CRLF notes stay CRLF).
 const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
@@ -17,36 +17,68 @@ const OPEN_BOX = /^(\s*[-*+] )\[ \] (.*)$/;
 
 const norm = (s) => String(s).normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
 const fail = (code, extra = {}) => Object.assign(new Error(code), extra);
+// a line without the \r of a CRLF file
+const bare = (l) => l.replace(/\r$/, '');
+const heading = (l) => HEADING.exec(bare(l));
+const openBox = (l) => OPEN_BOX.exec(bare(l));
+// the end of line inserted lines get: the one most lines of the note have
+const eolOf = (lines) => (lines.filter((l) => l.endsWith('\r')).length * 2 > lines.length ? '\r' : '');
 
-// The note's file, when the CLI may write it.
+// The note's file, when the CLI may write it: by name, title or vault-relative path; a name two notes share is refused.
 function resolve(ctx, name) {
-  const file = require('./tasks').findNote(ctx.vault, name);
+  const tasks = require('./tasks');
+  const asPath = String(name).replace(/\\/g, '/').replace(/^\/+/, '');
+  let file = null;
+  if (asPath.includes('/')) {
+    const p = path.join(ctx.vault, asPath.endsWith('.md') ? asPath : `${asPath}.md`);
+    if (fs.existsSync(p)) file = p;
+  }
+  if (!file) {
+    const all = tasks.findNotes(ctx.vault, name);
+    if (all.length > 1) throw fail('ambiguous-note', { files: all.map((f) => path.relative(ctx.vault, f).replace(/\\/g, '/')) });
+    file = all[0] || null;
+  }
   if (!file) throw fail('not-found');
   const rel = path.relative(ctx.vault, file).replace(/\\/g, '/');
   const raw = fs.readFileSync(file, 'utf8');
   const isBoard = frontmatter.parse(raw).data['kanban-plugin'] !== undefined;
-  if (rel.startsWith('90_Archive/') || rel === 'Home.md' || GENERATED.test(raw) || isBoard) throw fail('protected', { file });
+  if (rel.startsWith('90_Archive/') || rel.startsWith('..') || rel === 'Home.md' || GENERATED.test(raw) || isBoard) throw fail('protected', { file });
   return file;
 }
 
-// Index of the first body line (after the frontmatter) and the lines inside brain sections.
+// The first body line (after the frontmatter), the lines inside closed brain sections, and the lines of code blocks.
 function layout(lines) {
   let start = 0;
-  if (lines[0] === '---') {
-    const end = lines.indexOf('---', 1);
+  if (bare(lines[0] || '') === '---') {
+    const end = lines.findIndex((l, i) => i > 0 && bare(l) === '---');
     if (end > 0) start = end + 1;
   }
   const fenced = new Set();
+  const brain = new Set();
   let open = null;
-  lines.forEach((l, i) => {
-    if (open === null && /^<!-- brain:[^ ]+ -->/.test(l.trim())) open = i;
-    if (open !== null) fenced.add(i);
-    if (open !== null && /^<!-- \/brain:[^ ]+ -->/.test(l.trim())) open = null;
-  });
-  return { start, fenced };
+  let fence = null;
+  for (let i = start; i < lines.length; i++) {
+    const t = bare(lines[i]).trim();
+    if (fence === null && open === null && /^<!-- brain:[^ ]+ -->/.test(t)) open = i;
+    else if (open !== null && /^<!-- \/brain:[^ ]+ -->/.test(t)) {
+      for (let k = open; k <= i; k++) brain.add(k);
+      open = null;
+      continue;
+    }
+    if (open !== null) continue;
+    const f = /^(`{3,}|~{3,})/.exec(t);
+    if (fence === null && f) fence = { at: i, mark: f[1][0], len: f[1].length };
+    else if (fence !== null && f && f[1][0] === fence.mark && f[1].length >= fence.len && t === f[1]) {
+      for (let k = fence.at; k <= i; k++) fenced.add(k);
+      fence = null;
+    }
+  }
+  if (fence !== null) for (let k = fence.at; k < lines.length; k++) fenced.add(k);
+  for (const k of brain) fenced.add(k);
+  return { start, fenced, brain };
 }
 
-// Runs `edit(lines)` on the note under the vault lock, unless another agent holds it; bumps `updated:`.
+// Runs `fn(lines, layout)` on the note under the vault lock, unless another agent holds it; bumps `updated:`.
 function edit(ctx, name, fn) {
   const now = ctx.now || new Date();
   return lock.withLock(ctx.vault, () => {
@@ -63,27 +95,33 @@ function edit(ctx, name, fn) {
   });
 }
 
-// [from, to) of the section under `heading` (a heading outside brain sections), or null.
-function sectionRange(lines, { start, fenced }, heading) {
-  const at = lines.findIndex((l, i) => i >= start && !fenced.has(i) && HEADING.test(l) && norm(HEADING.exec(l)[2]) === norm(heading));
-  if (at < 0) return null;
-  const level = HEADING.exec(lines[at])[1].length;
+// [from, to) of the section under `title` (a heading outside brain sections and code blocks), or null; a heading
+// found only inside a brain section is refused.
+function sectionRange(lines, { start, fenced, brain }, title) {
+  const match = (i) => i >= start && heading(lines[i]) && norm(heading(lines[i])[2]) === norm(title);
+  const at = lines.findIndex((l, i) => !fenced.has(i) && match(i));
+  if (at < 0) {
+    if (brain && lines.some((l, i) => brain.has(i) && match(i))) throw fail('protected', { section: title });
+    return null;
+  }
+  const level = heading(lines[at])[1].length;
   let end = at + 1;
-  while (end < lines.length && !(!fenced.has(end) && HEADING.test(lines[end]) && HEADING.exec(lines[end])[1].length <= level)) end++;
+  while (end < lines.length && !(!fenced.has(end) && heading(lines[end]) && heading(lines[end])[1].length <= level)) end++;
   return { at, from: at + 1, to: end };
 }
 
 // Adds `text` at the end of the section (before its trailing blank lines); a missing section is created at the end.
 function insertInSection(lines, section, text) {
-  const add = String(text).replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  const eol = eolOf(lines);
+  const add = String(text).replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n').map((l) => l + eol);
   const r = sectionRange(lines, layout(lines), section);
   if (!r) {
-    while (lines.length && lines[lines.length - 1] === '') lines.pop();
-    lines.push('', `## ${String(section).trim()}`, '', ...add, '');
+    while (lines.length && bare(lines[lines.length - 1]) === '') lines.pop();
+    lines.push(eol, `## ${String(section).trim()}${eol}`, eol, ...add, '');
     return { created: true };
   }
   let ins = r.to;
-  while (ins > r.from && lines[ins - 1].trim() === '') ins--;
+  while (ins > r.from && bare(lines[ins - 1]).trim() === '') ins--;
   lines.splice(ins, 0, ...add);
   return { created: false };
 }
@@ -104,18 +142,22 @@ function tickLines(lines, query, { section } = {}) {
   }
   const open = [];
   for (let i = from; i < to; i++) {
-    const m = !lay.fenced.has(i) && OPEN_BOX.exec(lines[i]);
+    const m = !lay.fenced.has(i) && openBox(lines[i]);
     if (m) open.push({ i, text: m[2] });
   }
   const hits = open.filter((o) => norm(o.text).includes(norm(query)));
   if (!hits.length) throw fail('no-match', { open: open.map((o) => o.text), query });
   if (hits.length > 1) throw fail('ambiguous', { matches: hits.map((o) => o.text), open: open.map((o) => o.text), query });
-  lines[hits[0].i] = lines[hits[0].i].replace('[ ]', '[x]');
-  return { line: lines[hits[0].i], text: hits[0].text };
+  const i = hits[0].i;
+  lines[i] = lines[i].replace('[ ]', '[x]');
+  return { line: bare(lines[i]), text: hits[0].text, i };
 }
 
 function tick(ctx, name, query, opts = {}) {
-  return edit(ctx, name, (lines) => tickLines(lines, query, opts));
+  return edit(ctx, name, (lines) => {
+    const { i, ...r } = tickLines(lines, query, opts);
+    return r;
+  });
 }
 
 // The one line containing `query` gets " — verified <date>: <proof>" (in a table row, inside its last cell).
@@ -125,15 +167,19 @@ function verify(ctx, name, query, { proof }) {
   return edit(ctx, name, (lines, { start, fenced }) => {
     const hits = [];
     lines.forEach((l, i) => {
-      if (i >= start && !fenced.has(i) && l.trim() && !HEADING.test(l) && norm(l).includes(norm(query))) hits.push(i);
+      if (i >= start && !fenced.has(i) && bare(l).trim() && !heading(l) && norm(l).includes(norm(query))) hits.push(i);
     });
     if (!hits.length) throw fail('no-match', { open: [], query });
-    if (hits.length > 1) throw fail('ambiguous', { matches: hits.map((i) => lines[i].trim()), query });
-    const suffix = ` — ${label} ${day}: ${String(proof).replace(/\s+/g, ' ').trim()}`;
-    const l = lines[hits[0]];
-    lines[hits[0]] = /\|\s*$/.test(l) ? l.replace(/\s*\|\s*$/, `${suffix} |`) : `${l.replace(/\s+$/, '')}${suffix}`;
-    return { line: lines[hits[0]] };
+    if (hits.length > 1) throw fail('ambiguous', { matches: hits.map((i) => bare(lines[i]).trim()), query });
+    const i = hits[0];
+    const cr = lines[i].endsWith('\r') ? '\r' : '';
+    const l = bare(lines[i]);
+    const row = /\|\s*$/.test(l);
+    const said = String(proof).replace(/\s+/g, ' ').trim();
+    const suffix = ` — ${label} ${day}: ${row ? said.replace(/\|/g, '\\|') : said}`;
+    lines[i] = (row ? l.replace(/\s*\|\s*$/, () => `${suffix} |`) : `${l.replace(/\s+$/, '')}${suffix}`) + cr;
+    return { line: bare(lines[i]) };
   });
 }
 
-module.exports = { resolve, append, tick, verify, insertInSection, tickLines, norm, layout, OPEN_BOX, HEADING };
+module.exports = { resolve, append, tick, verify, insertInSection, tickLines, norm, layout, bare, heading, openBox, OPEN_BOX, HEADING };

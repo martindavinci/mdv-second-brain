@@ -54,7 +54,10 @@ function closedItems(vault, within) {
     }
     const date = String(data.completed_at || '').slice(0, 10);
     if (!['completed', 'discarded'].includes(data.status) || !parseYmd(date) || !within(date)) continue;
-    out.push({ name: path.basename(f, '.md'), kind: data.type || (path.basename(path.dirname(f)) === 'Issues' ? 'issue' : 'task'), status: data.status, project: unwrapLink(data.project), date });
+    // the project: frontmatter, else the folder (20_Projects/<p>/Tasks, archived ones under 90_Archive/<p>/Tasks)
+    const folder = path.basename(path.dirname(path.dirname(f)));
+    const fromFolder = ['10_Notes', '90_Archive', path.basename(vault)].includes(folder) ? null : folder;
+    out.push({ name: path.basename(f, '.md'), kind: data.type || (path.basename(path.dirname(f)) === 'Issues' ? 'issue' : 'task'), status: data.status, project: unwrapLink(data.project) || fromFolder, date });
   }
   return out.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
 }

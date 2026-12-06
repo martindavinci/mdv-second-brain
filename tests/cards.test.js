@@ -93,3 +93,31 @@ test('moves of a claimed card are refused for other agents', () => {
   tasks.moveItem({ ...ctx, agent: 'helper-1' }, 'Shared card', 'completed');
   assert.equal(fm(file).status, 'completed');
 });
+
+test('done --commit on a CRLF task note keeps CRLF and its one Log section', () => {
+  const { ctx } = setup();
+  const { file } = tasks.addItem(ctx, 'task', { title: 'Windows note' });
+  write(file, read(file).replace(/\n/g, '\r\n'));
+  tasks.moveItem(ctx, 'Windows note', 'completed', { commits: ['abc1234'] });
+  const text = read(file);
+  assert.equal(text.match(/## Log/g).length, 1);
+  assert.match(text, /- 2026-06-02 — done \(commits abc1234\)\r\n$/);
+  assert.match(text, /commits: \[abc1234\]\r\n/);
+  assert.doesNotMatch(text.replace(/\r\n/g, ''), /\n/);
+});
+
+test('card-only moves: every board, path links; hubs keep their status; --commit is refused', () => {
+  const { ctx, vault: v, board } = setup();
+  const boards = require('../scripts/lib/boards');
+  const spec = join(v, '10_Notes', 'Design.md');
+  write(spec, '---\ntype: spec\n---\n# Design\n');
+  write(join(v, '20_Projects', 'alpha.md'), '---\ntype: project\nstatus: active\n---\n# alpha\n');
+  write(board, read(board).replace('## ToDo\n', '## ToDo\n\n- [ ] [[10_Notes/Design|the design]]\n- [ ] [[alpha]]\n'));
+  const split = boards.projectBoardFile(ctx, 'alpha');
+  write(split, read(board));
+  tasks.moveItem(ctx, 'Design', 'completed');
+  for (const f of [board, split]) assert.match(read(f), /## Completed\n\n- \[x\] \[\[10_Notes\/Design\|the design\]\]/, f);
+  tasks.moveItem(ctx, 'alpha', 'in-progress');
+  assert.equal(fm(join(v, '20_Projects', 'alpha.md')).status, 'active');
+  assert.throws(() => tasks.moveItem(ctx, 'Design', 'completed', { commits: ['abc1234'] }), /card-only-flags/);
+});

@@ -109,3 +109,51 @@ test('every new command has help', async () => {
   assert.match((await run(m, ['task', 'done', '--help'])).out, /--commit/);
   assert.match((await run(m, ['help'])).out, /note append\|tick\|verify\|claim\|release\|claims/);
 });
+
+test('--text-file: UTF-16 with a BOM is decoded, a UTF-8 BOM dropped, binary refused', async () => {
+  const m = setup();
+  const file = join(m.vault, '10_Notes', 'Upload spec.md');
+  const u16 = join(m.t, 'u16.txt');
+  fs.writeFileSync(u16, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('- wide line\r\n', 'utf16le')]));
+  let r = await run(m, ['note', 'append', 'Upload spec', '--section', 'TODO', '--text-file', u16]);
+  assert.equal(r.code, 0, r.err);
+  const bom = join(m.t, 'bom.txt');
+  fs.writeFileSync(bom, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('- bom line\n')]));
+  r = await run(m, ['note', 'append', 'Upload spec', '--section', 'TODO', '--text-file', bom]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(read(file), /- \[ \] Retry on timeout\n- wide line\n- bom line\n$/);
+  assert.doesNotMatch(read(file), /\uFEFF|\0/);
+  const bin = join(m.t, 'bin.dat');
+  fs.writeFileSync(bin, Buffer.from([0x41, 0x00, 0x42, 0x00]));
+  r = await run(m, ['note', 'append', 'Upload spec', '--section', 'TODO', '--text-file', bin]);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /not a text file/);
+});
+
+test('flags without a value and bad values are errors, not silently ignored', async () => {
+  const m = setup();
+  await run(m, ['task', 'add', 'Some work']);
+  let r = await run(m, ['task', 'done', 'Some work', '--commit']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /--commit needs a sha/);
+  r = await run(m, ['audit', '--days']);
+  assert.equal(r.code, 2);
+  r = await run(m, ['task', 'add', 'Dry', '--todo', 'No such note', '--dry-run']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /--todo: no note named "No such note"/);
+  r = await run(m, ['note', 'claim', 'Upload spec', '--minutes', '1e12']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /bad --minutes/);
+  r = await run(m, ['note', 'claim', 'Upload spec', '--agent', 'Helper', '--minutes', '3000']);
+  assert.match(r.out, /until \d{4}-\d{2}-\d{2} \d\d:\d\d/, 'a claim past today shows its date');
+  r = await run(m, ['note', 'tick', 'Upload spec', 'resume', '--agent', 'helper']);
+  assert.equal(r.code, 0, 'agent ids ignore case');
+});
+
+test('a name two notes share asks for the path', async () => {
+  const m = setup();
+  write(join(m.vault, '20_Projects', 'alpha', 'Upload spec.md'), '# other\n');
+  const r = await run(m, ['note', 'tick', 'Upload spec', 'resume']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /several notes have that name: .*10_Notes\/Upload spec\.md.*20_Projects\/alpha\/Upload spec\.md — give the vault-relative path/);
+});

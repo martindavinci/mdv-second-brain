@@ -105,7 +105,10 @@ function setKeys(text, changes) {
     while (end < head.length && /^(\s+\S|\s*-\s)/.test(head[end])) end++;
     head.splice(i, end - i, line);
   }
-  return `---\n${head.join('\n')}\n---\n${text.slice(m[0].length)}`;
+  // a CRLF frontmatter stays CRLF
+  const nl = m[0].includes('\r\n') ? '\r\n' : '\n';
+  const close = /\r?\n$/.test(m[0]) ? nl : '';
+  return `---${nl}${head.join(nl)}${nl}---${close}${text.slice(m[0].length)}`;
 }
 
 // Replaces the body and keeps the frontmatter exactly as written.

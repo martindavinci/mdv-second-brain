@@ -72,3 +72,10 @@ test('recap --project keeps that project only, drops the sessions and lists its 
   assert.match(recap.text(all), /open: 2\n- task Open \(alpha\) — in-progress\n- task Beta stuck \(beta\) — todo, blocked/);
   assert.match(recap.text(r), /recap 2026-10-26 → 2026-11-01 \(week, project beta\)/);
 });
+
+test('recap --project finds closed items by their folder when they have no project: field', () => {
+  const { ctx, vault: v } = fixture();
+  write(join(v, '20_Projects', 'gamma', 'Tasks', 'No field.md'), '---\ntype: task\nstatus: completed\ncompleted_at: 2026-10-29\n---\n# x\n');
+  const r = recap.build(ctx, { period: 'week', date: new Date(2026, 9, 30), project: 'gamma' });
+  assert.deepEqual(r.closed.map((i) => i.name), ['No field']);
+});

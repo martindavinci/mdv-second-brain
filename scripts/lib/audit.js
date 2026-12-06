@@ -42,9 +42,10 @@ function countMarkers(text) {
   const counts = { '❌': 0, '🟡': 0, '❓': 0, todo: 0 };
   lines.forEach((l, i) => {
     if (i < start || fenced.has(i)) return;
-    if (notes.OPEN_BOX.test(l)) counts.todo++;
-    if (!/^\s*([|]|[-*+] |\d+\. )/.test(l)) return;
-    for (const m of MARKERS) if (l.includes(m)) counts[m]++;
+    const b = notes.bare(l);
+    if (notes.openBox(b)) counts.todo++;
+    if (!/^\s*([|]|[-*+] |\d+\. )/.test(b)) return;
+    for (const m of MARKERS) if (b.includes(m)) counts[m]++;
   });
   return counts;
 }
@@ -57,15 +58,22 @@ function tryGit(dir, args) {
   }
 }
 
-function repoHints(dir, { since, names, text }) {
+// The local branches merged into HEAD, the checked-out one left out (it is HEAD): one git call per repo.
+function mergedBranches(dir, cache) {
+  if (cache.has(dir)) return cache.get(dir);
+  const current = (tryGit(dir, ['symbolic-ref', '-q', '--short', 'HEAD']) || '').trim();
+  const refs = tryGit(dir, ['for-each-ref', '--merged', 'HEAD', '--format=%(refname:short)', 'refs/heads']) || '';
+  const out = new Set(refs.split('\n').map((x) => x.trim()).filter((x) => x && x !== current));
+  cache.set(dir, out);
+  return out;
+}
+
+function repoHints(dir, { since, names, text }, cache = new Map()) {
   const greps = [...new Set(names.filter((n) => n && n.length >= 3))].flatMap((n) => ['--grep', n]);
   const log = greps.length ? tryGit(dir, ['log', `--since=${since}`, '-i', '-F', ...greps, '--format=%h %s', '-n', '20']) : null;
   const commits = log ? log.split('\n').filter(Boolean) : [];
-  const merged = [];
-  for (const b of new Set([...text.matchAll(BRANCH)].map((m) => m[1]))) {
-    if (tryGit(dir, ['rev-parse', '--verify', '-q', `refs/heads/${b}`]) === null) continue;
-    if (tryGit(dir, ['merge-base', '--is-ancestor', `refs/heads/${b}`, 'HEAD']) !== null) merged.push(b);
-  }
+  const done = mergedBranches(dir, cache);
+  const merged = [...new Set([...text.matchAll(BRANCH)].map((m) => m[1]))].filter((b) => done.has(b));
   return { commits, merged };
 }
 
@@ -92,9 +100,10 @@ function run(ctx, { project, days, max = 30, repos = [] } = {}) {
   }
   out.sort((a, b) => a.updated.localeCompare(b.updated) || a.file.localeCompare(b.file));
   const picked = out.slice(0, max > 0 ? max : 30);
+  const cache = new Map();
   for (const n of picked) {
     const repo = n.project && repos.find((r) => r.project.toLowerCase() === n.project.toLowerCase());
-    if (repo) Object.assign(n, repoHints(repo.dir, { since: n.updated, names: [n.name, n.title], text: n.text }));
+    if (repo) Object.assign(n, repoHints(repo.dir, { since: n.updated, names: [n.name, n.title], text: n.text }, cache));
     delete n.text;
   }
   return picked;

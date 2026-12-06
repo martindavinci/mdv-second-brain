@@ -21,7 +21,7 @@ const FEATURE = (updated, extra = '') => `---\ntype: feature\nproject: "[[alpha]
 function setup() {
   const m = makeVault();
   m.ctx.now = new Date(2026, 5, 2, 9, 0);
-  write(join(m.vault, '20_Projects', 'alpha', 'Features', 'CSV export.md'), FEATURE('2026-01-10', 'Branches: `feature/csv`, `feature/open`\n'));
+  write(join(m.vault, '20_Projects', 'alpha', 'Features', 'CSV export.md'), FEATURE('2026-01-10', 'Branches: `feature/csv`, `feature/open`, `feature/here`\n'));
   write(join(m.vault, '10_Notes', 'Newer.md'), '---\nupdated: 2026-05-30\n---\n# Newer\n\n- [ ] one open\n');
   write(join(m.vault, '10_Notes', 'Clean.md'), '---\nupdated: 2026-01-01\n---\n# Clean\n\nNothing open. ✅\n');
   write(join(m.vault, '20_Projects', 'alpha', 'Tasks', 'A task.md'), '---\ntype: task\nupdated: 2026-01-01\n---\n# A task\n\n- [ ] not audited\n');
@@ -55,11 +55,20 @@ test('audit hints: commits naming the note since its date, and merged branches i
   g(repo, ['checkout', '-q', 'feature/open']);
   g(repo, ['commit', '-q', '--allow-empty', '-m', 'not merged']);
   g(repo, ['checkout', '-q', 'main']);
+  g(repo, ['checkout', '-q', '-b', 'feature/here']);
   const r = audit.run(ctx, { repos: [{ project: 'alpha', dir: repo }] });
   const f = r.find((x) => x.project === 'alpha');
   assert.equal(f.commits.length, 1);
   assert.match(f.commits[0], /^[0-9a-f]{7,} finish the csv export writer$/);
   assert.deepEqual(f.merged, ['feature/csv']);
+});
+
+test('audit reads CRLF notes', () => {
+  const { ctx, vault: v } = setup();
+  const f = join(v, '10_Notes', 'Newer.md');
+  write(f, '---\r\nupdated: 2026-05-30\r\n---\r\n# Newer\r\n\r\n- [ ] one open\r\n| a | ❌ |\r\n');
+  const n = audit.run(ctx, {}).find((x) => x.file === '10_Notes/Newer.md');
+  assert.deepEqual(n.counts, { '❌': 1, '🟡': 0, '❓': 0, todo: 1 });
 });
 
 test('brain audit prints the list and the verify hint', async () => {

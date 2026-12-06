@@ -1,14 +1,20 @@
 'use strict';
 // Oversize notes become work: one "Distil <note>" card per note over its budget, created once, closed when the note
-// is back within budget and reopened when it grows again. A discarded card means the user declined: it stays so.
+// is back within budget and reopened when it grows again. A discarded card (archived too) means the user declined:
+// no new card. Cards know their note by its vault path (`distils: "[[20_Projects/p/Note]]"`), so two notes with the
+// same name in two projects get one card each.
 const fs = require('node:fs');
 const path = require('node:path');
+const frontmatter = require('./frontmatter');
 
 const WORDS = {
-  en: { prefix: 'Distil', status: (c, b, n) => `${c}/${b} chars: [[${n}]] is over budget — rewrite the current truth shorter, move history to a linked note.` },
-  it: { prefix: 'Distilla', status: (c, b, n) => `${c}/${b} caratteri: [[${n}]] supera il limite — riscrivi la verità attuale più breve, sposta la storia in una nota collegata.` },
+  en: { prefix: 'Distil', status: (c, b, n) => `${c}/${b} chars: ${n} is over budget — rewrite the current truth shorter, move history to a linked note.` },
+  it: { prefix: 'Distilla', status: (c, b, n) => `${c}/${b} caratteri: ${n} supera il limite — riscrivi la verità attuale più breve, sposta la storia in una nota collegata.` },
 };
 const wordsOf = (lang) => WORDS[lang] || WORDS.en;
+const noExt = (rel) => rel.replace(/\.md$/, '');
+// an oversize entry about a card's Status section (old .brain/oversize.json files have no `kind`)
+const isState = (o) => o.kind === 'state' || (o.kind === undefined && /(^|\/)(Tasks|Issues)\//.test(o.file));
 
 // 20_Projects/<p>.md, 20_Projects/<p>/…: project p; anything else: the workspace root.
 function projectOf(rel) {
@@ -17,14 +23,40 @@ function projectOf(rel) {
   return parts.length === 2 ? parts[1].replace(/\.md$/, '') : parts[1];
 }
 
-// The cards made by this module, by the note they distil: link name (lower) → { name, status }.
+function walk(dir, out = []) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) walk(full, out);
+    else if (e.name.endsWith('.md')) out.push(full);
+  }
+  return out;
+}
+
+// The cards made by this module, by the note they distil (its vault path, lower case; a 0.11-early card by name).
 function existingCards(ctx) {
   const tasks = require('./tasks');
   const map = new Map();
-  for (const file of tasks.itemFiles(ctx.vault)) {
-    const { data } = tasks.readNote(file);
+  const files = [...tasks.itemFiles(ctx.vault), ...walk(path.join(ctx.vault, '90_Archive')).filter((f) => /[\\/](Tasks|Issues)[\\/]/.test(f))];
+  for (const file of files) {
+    let data;
+    try {
+      ({ data } = frontmatter.parse(fs.readFileSync(file, 'utf8')));
+    } catch {
+      continue;
+    }
     const m = /^\[\[([^\]|#]+)/.exec(String(data.distils || ''));
-    if (m) map.set(m[1].trim().toLowerCase(), { name: path.basename(file, '.md'), status: data.status, file });
+    if (!m) continue;
+    const archived = path.relative(ctx.vault, file).split(path.sep)[0] === '90_Archive';
+    // an archived card counts only when it was discarded (a completed one may come back as a new card)
+    if (archived && data.status !== 'discarded') continue;
+    const key = m[1].trim().toLowerCase();
+    if (!map.has(key) || !archived) map.set(key, { name: path.basename(file, '.md'), status: data.status, archived });
   }
   return map;
 }
@@ -34,22 +66,35 @@ function sync(ctx, oversize) {
   const w = wordsOf(ctx.lang);
   const res = { created: [], reopened: [], closed: [], warnings: [] };
   const cards = existingCards(ctx);
-  const over = new Map();
-  for (const o of oversize.filter((x) => x.kind !== 'state')) over.set(path.basename(o.file, '.md').toLowerCase(), o);
+  const notes = oversize.filter((x) => !isState(x));
+  const base = (o) => path.basename(o.file, '.md');
+  const twice = new Set(notes.map(base).filter((n, i, all) => all.indexOf(n) !== i).map((n) => n.toLowerCase()));
+  const over = new Map(notes.map((o) => [noExt(o.file).toLowerCase(), o]));
+  const cardFor = (o) => cards.get(noExt(o.file).toLowerCase()) || cards.get(base(o).toLowerCase());
 
-  for (const [key, o] of over) {
-    const note = path.basename(o.file, '.md');
-    const card = cards.get(key);
+  for (const o of notes) {
+    const note = base(o);
+    const card = cardFor(o);
     try {
       if (!card) {
-        const r = tasks.addItem(ctx, 'task', { title: `${w.prefix} ${note}`, project: projectOf(o.file) });
+        const project = projectOf(o.file);
+        const title = `${w.prefix} ${note}${twice.has(note.toLowerCase()) ? ` (${project || 'root'})` : ''}`;
+        let r;
+        try {
+          r = tasks.addItem(ctx, 'task', { title, project });
+        } catch (e) {
+          // a note of the user already has that name: the card takes another one
+          if (e.message !== 'name-taken') throw e;
+          r = tasks.addItem(ctx, 'task', { title: `${title} (card)`, project });
+        }
         const n = tasks.readNote(r.file);
-        n.data.distils = `[[${note}]]`;
+        n.data.distils = `[[${noExt(o.file)}]]`;
         tasks.writeNote(ctx, r.file, n);
-        const text = fs.readFileSync(r.file, 'utf8').replace(/(## (?:Status|Stato)\n)[^\n]*/, `$1${w.status(o.chars, o.budget, note)}`);
+        const link = `[[${noExt(o.file)}|${note}]]`;
+        const text = fs.readFileSync(r.file, 'utf8').replace(/(## (?:Status|Stato)\r?\n)[^\r\n]*/, (_, h) => `${h}${w.status(o.chars, o.budget, link)}`);
         fs.writeFileSync(r.file, text);
         res.created.push(r.name);
-      } else if (card.status === 'completed') {
+      } else if (card.status === 'completed' && !card.archived) {
         tasks.moveItem(ctx, card.name, 'todo', { reason: `over budget again (${o.chars}/${o.budget})` });
         res.reopened.push(card.name);
       }
@@ -58,7 +103,8 @@ function sync(ctx, oversize) {
     }
   }
   for (const [key, card] of cards) {
-    if (over.has(key) || !['todo', 'in-progress'].includes(card.status)) continue;
+    if (card.archived || !['todo', 'in-progress'].includes(card.status)) continue;
+    if (over.has(key) || notes.some((o) => base(o).toLowerCase() === key)) continue;
     try {
       tasks.moveItem(ctx, card.name, 'completed', { reason: 'back within budget' });
       res.closed.push(card.name);
@@ -71,10 +117,10 @@ function sync(ctx, oversize) {
 
 // The session-context lines for .brain/oversize.json.
 function contextLines(oversize, lang) {
-  const notes = oversize.filter((x) => x.kind !== 'state');
+  const notes = oversize.filter((x) => !isState(x));
   const out = [];
-  if (notes.length) out.push(`oversize: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'} — each has a "${wordsOf(lang).prefix} <note>" card on the board; distil = rewrite the current truth shorter, move history to a linked note`);
-  for (const x of oversize.filter((y) => y.kind === 'state')) out.push(`oversize: ${x.file} (${x.chars}/${x.budget}) — its Status section: rewrite it shorter`);
+  if (notes.length) out.push(`oversize: ${notes.length} ${notes.length === 1 ? 'note' : 'notes'} — a "${wordsOf(lang).prefix} <note>" card on the board for each (none when the user discarded it); distil = rewrite the current truth shorter, move history to a linked note`);
+  for (const x of oversize.filter(isState)) out.push(`oversize: ${x.file} (${x.chars}/${x.budget}) — its Status section: rewrite it shorter`);
   return out;
 }
 

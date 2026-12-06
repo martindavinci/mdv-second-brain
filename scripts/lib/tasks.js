@@ -7,6 +7,8 @@ const frontmatter = require('./frontmatter');
 const templates = require('./templates');
 const git = require('./git');
 const state = require('./state');
+const claims = require('./claims');
+const notes = require('./notes');
 const { noteName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd } = require('./names');
 
 const KINDS = { task: 'Tasks', issue: 'Issues', feature: 'Features' };
@@ -138,7 +140,7 @@ function nameTaken(name, file) {
 // new note from it on every sync): such a card shows the name only, the note keeps the title.
 const cardLink = (name, title) => (title && title !== name && !/[[\]|]/.test(title) ? `[[${name}|${title}]]` : `[[${name}]]`);
 
-function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle }) {
+function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
   const day = today(ctx);
   const data = { type: kind };
@@ -150,6 +152,7 @@ function createNote(ctx, kind, { name, title = name, project, feature, status, l
     data.feature = `[[${existing ? nameOf(existing) : noteName(feature)}]]`;
   }
   if (project) data.project = `[[${projectName(project)}]]`;
+  if (todo) data.todo = todo;
   Object.assign(data, { created: day, updated: day });
   const body = templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -304,12 +307,22 @@ function planItem(ctx, kind, { title, project }) {
   return { name, title: text, file: path.join(itemDir(ctx.vault, kind, project), `${name}.md`) };
 }
 
-function addItem(ctx, kind, { title, project, feature, status = 'todo' }) {
+// "<Note>[#<Heading>]" → the link a card keeps to the note section it comes from (heading default TODO).
+function todoLink(ctx, raw) {
+  const [notePart, ...rest] = String(raw).split('#');
+  const heading = rest.join('#').trim() || 'TODO';
+  const file = notePart.trim() && findNote(ctx.vault, notePart.trim());
+  if (!file) throw Object.assign(new Error('todo-not-found'), { note: notePart.trim() });
+  return `[[${nameOf(file)}#${heading}]]`;
+}
+
+function addItem(ctx, kind, { title, project, feature, status = 'todo', todo }) {
   if (!ITEM_KINDS.includes(kind)) throw new Error('bad-kind');
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
   syncFromBoard(ctx);
   const { name, title: text } = planItem(ctx, kind, { title, project });
-  const file = createNote(ctx, kind, { name, title: text, project, feature, status });
+  const link = todo ? todoLink(ctx, todo) : undefined;
+  const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link });
   const list = openBoards(ctx);
   board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardLink(name, text) });
   saveBoards(list);
@@ -372,10 +385,68 @@ function removeCards(list, name) {
   return removed;
 }
 
-function moveItem(ctx, name, status) {
+const LOG_WORDS = {
+  en: { todo: 'back to todo', 'in-progress': 'in progress', completed: 'done', discarded: 'discarded', commits: 'commits' },
+  it: { todo: 'di nuovo da fare', 'in-progress': 'in corso', completed: 'completato', discarded: 'scartato', commits: 'commit' },
+};
+
+function checkShas(commits) {
+  const shas = [...new Set(commits.map((c) => String(c).trim().toLowerCase()))];
+  const bad = shas.find((c) => !/^[0-9a-f]{7,40}$/.test(c));
+  if (bad !== undefined) throw Object.assign(new Error('bad-sha'), { sha: bad });
+  return shas;
+}
+
+// A card of a note that is not a task or issue (a spec, a loose note): only the card moves lanes, on its own board;
+// the note keeps its frontmatter, except a `status:` it already has.
+function moveCardOnly(ctx, file, note, kind, status) {
+  const canon = nameOf(file);
+  const list = openBoards(ctx);
+  for (const pb of list) {
+    const removed = board.removeCardByLink(pb.B, canon);
+    if (!removed) continue;
+    const lines = removed.lines.slice();
+    lines[0] = board.cardLine({ checked: status === 'completed', text: removed.text });
+    board.appendCardLines(board.ensureStatusLane(pb.B, status), lines);
+    saveBoards(list);
+    if (kind !== 'feature' && note.data.status !== undefined && note.data.status !== status) {
+      fs.writeFileSync(file, frontmatter.setKeys(note.raw, { status, ...(note.data.updated !== undefined ? { updated: today(ctx) } : {}) }));
+    }
+    afterWrite(ctx);
+    return { name: canon, file, cardOnly: kind };
+  }
+  throw new Error('not-an-item');
+}
+
+// done on a card linked to a note section: the matching open checkbox there is ticked (title first, then file name).
+function tickTodo(ctx, note, canon) {
+  const m = /\[\[([^\]#|]+)(?:#([^\]|]+))?/.exec(String(note.data.todo || ''));
+  if (!m) return {};
+  const target = { note: m[1].trim(), heading: (m[2] || 'TODO').trim() };
+  let open = [];
+  for (const q of [...new Set([note.data.title, canon].filter(Boolean))]) {
+    try {
+      return { ticked: { ...target, ...notes.tick(ctx, target.note, q, { section: target.heading }) } };
+    } catch (e) {
+      if (e.open) open = e.open;
+      if (e.message === 'ambiguous') break;
+      if (!['no-match', 'ambiguous'].includes(e.message)) return { todoOpen: { ...target, open, error: e.message } };
+    }
+  }
+  return { todoOpen: { ...target, open } };
+}
+
+function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
+  const shas = checkShas(commits);
   syncFromBoard(ctx);
-  const { file, note } = requireItem(ctx, name);
+  const found = findNote(ctx.vault, name);
+  if (!found) throw new Error('not-found');
+  claims.check(ctx.vault, found, ctx.agent, ctx.now || new Date());
+  const note = readNote(found);
+  const kind = kindOf(found, note.data);
+  if (!ITEM_KINDS.includes(kind)) return moveCardOnly(ctx, found, note, kind, status);
+  const file = found;
   const canon = nameOf(file);
   const list = openBoards(ctx);
   const removed = removeCards(list, canon);
@@ -384,14 +455,32 @@ function moveItem(ctx, name, status) {
   lines[0] = board.cardLine({ checked: status === 'completed', text });
   board.appendCardLines(board.ensureStatusLane(boardEntry(ctx, list, projectOfNote(file, note.data)).B, status), lines);
   saveBoards(list);
-  if (applyStatus(ctx, note, status)) writeNote(ctx, file, note);
+  let changed = applyStatus(ctx, note, status);
+  if (shas.length) {
+    const own = Array.isArray(note.data.commits) ? note.data.commits.map(String) : note.data.commits ? [String(note.data.commits)] : [];
+    const all = [...new Set([...own, ...shas])];
+    if (all.length !== own.length) {
+      note.data.commits = all;
+      changed = true;
+    }
+  }
+  if (changed) writeNote(ctx, file, note);
+  const why = String(reason || '').replace(/\s+/g, ' ').trim();
+  if (shas.length || why) {
+    const w = LOG_WORDS[ctx.lang] || LOG_WORDS.en;
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    notes.insertInSection(lines, 'Log', `- ${today(ctx)} — ${w[status]}${shas.length ? ` (${w.commits} ${shas.join(', ')})` : ''}${why ? `: ${why}` : ''}`);
+    fs.writeFileSync(file, lines.join('\n'));
+  }
+  const todo = status === 'completed' ? tickTodo(ctx, note, canon) : {};
   afterWrite(ctx);
-  return { name: canon, file };
+  return { name: canon, file, ...todo };
 }
 
 function setBlocked(ctx, name, blocked) {
   syncFromBoard(ctx);
   const { file, note } = requireItem(ctx, name);
+  claims.check(ctx.vault, file, ctx.agent, ctx.now || new Date());
   const own = note.data.tags;
   const tags = (Array.isArray(own) ? own : typeof own === 'string' && own.trim() ? [own.trim()] : []).filter((t) => t !== 'status/blocked');
   if (blocked) tags.push('status/blocked');
@@ -413,6 +502,7 @@ function moveToArchive(ctx, file) {
 function deleteItem(ctx, name) {
   syncFromBoard(ctx);
   const { file } = requireItem(ctx, name);
+  claims.check(ctx.vault, file, ctx.agent, ctx.now || new Date());
   const list = openBoards(ctx);
   removeCards(list, nameOf(file));
   saveBoards(list);

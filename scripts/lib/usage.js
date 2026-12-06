@@ -2,12 +2,13 @@
 // The flags every command accepts, and its help. A flag not listed here is an error, so a typo or `--help` given to
 // the wrong place never becomes data. Keys: a command, or "<group> <subcommand>".
 
-const GLOBAL_FLAGS = ['json', 'session', 'workspace', 'config', 'help'];
+const GLOBAL_FLAGS = ['json', 'session', 'workspace', 'config', 'agent', 'help'];
 const GLOBAL_HELP = {
   json: 'machine-readable output',
   session: '<id> the agent session (checkpoint, attach)',
   workspace: '<name> act on this workspace instead of the one of the cwd',
   config: '<file> another configuration file',
+  agent: '<id> who writes, for note claims (default main; give each parallel agent its own)',
   help: 'this help (also -h); runs nothing',
 };
 
@@ -16,7 +17,9 @@ const ADD = {
   status: '<todo|in-progress|completed|discarded> starting status (default todo)',
   project: '<project> the project (default: the cwd\'s, when it is a project)',
   'dry-run': 'print where the note would go, write nothing',
+  todo: '<note>[#<heading>] the note section this card comes from (heading default TODO); done ticks its checkbox there',
 };
+const COMMIT = { commit: '<sha> a commit of this work (repeatable): frontmatter commits + a Log line' };
 const LIST = { status: '<status> only this status', project: '<project> only this project', blocked: 'only blocked items' };
 const SHOW = { section: '<heading> only this section', 'max-chars': '<n> cut the text at n characters' };
 
@@ -24,9 +27,9 @@ const item = (kind) => ({
   [`${kind} add`]: { usage: `brain ${kind} add "<title>"`, flags: ADD },
   [`${kind} list`]: { usage: `brain ${kind} list`, flags: LIST },
   [`${kind} show`]: { usage: `brain ${kind} show "<name>"`, flags: SHOW },
-  [`${kind} move`]: { usage: `brain ${kind} move "<name>" <todo|in-progress|completed|discarded>`, flags: {} },
-  [`${kind} done`]: { usage: `brain ${kind} done "<name>"`, flags: {} },
-  [`${kind} discard`]: { usage: `brain ${kind} discard "<name>"`, flags: {} },
+  [`${kind} move`]: { usage: `brain ${kind} move "<name>" <todo|in-progress|completed|discarded> (any card of a board; a note that is not a ${kind} moves its card only)`, flags: COMMIT },
+  [`${kind} done`]: { usage: `brain ${kind} done "<name>"`, flags: COMMIT },
+  [`${kind} discard`]: { usage: `brain ${kind} discard "<name>"`, flags: { ...COMMIT, reason: '<text> why (a Log line)' } },
   [`${kind} block`]: { usage: `brain ${kind} block "<name>"`, flags: {} },
   [`${kind} unblock`]: { usage: `brain ${kind} unblock "<name>"`, flags: {} },
   [`${kind} delete`]: { usage: `brain ${kind} delete "<name>" --yes (moves it to the archive)`, flags: { yes: 'confirm' } },
@@ -87,6 +90,12 @@ const FLAGS = {
   'attention snooze': { usage: 'brain attention snooze <id>', flags: { until: '<YYYY-MM-DD> (default tomorrow)' } },
   'attention done': { usage: 'brain attention done <id> (a question was answered)', flags: {} },
   status: { usage: 'brain status', flags: {} },
+  'note append': { usage: 'brain note append "<note>" --section "<heading>" --text "<markdown>" (a missing section is created at the end)', flags: { section: '<heading>', text: '<markdown>', 'text-file': '<path> the text from a file (long or multi-line text)' } },
+  'note tick': { usage: 'brain note tick "<note>" "<checkbox text>" (the one open checkbox containing the text)', flags: { section: '<heading> only in this section' } },
+  'note verify': { usage: 'brain note verify "<note>" "<line text>" --proof "<proof>" (appends " — verified <date>: <proof>")', flags: { proof: '<text> what shows it: a commit, a test, a file' } },
+  'note claim': { usage: 'brain note claim "<note>" --agent <id> (other agents cannot write it through the CLI)', flags: { minutes: '<n> how long (default 120)' } },
+  'note release': { usage: 'brain note release "<note>" --agent <id>', flags: {} },
+  'note claims': { usage: 'brain note claims (the claims held now)', flags: {} },
 };
 
 const GROUPS = {};

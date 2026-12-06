@@ -91,7 +91,7 @@ function workspaceCtx(env) {
   const v = config.vaultPathFor(cfg, name);
   return {
     name,
-    ctx: { ws: name, vault: v, boardFile: path.join(v, config.boardPathFor(cfg, name)), lang: vault.languageFor(cfg, name) || 'en', sid: sessionOf(flags).sid, budgets: cfg.budgets },
+    ctx: { ws: name, vault: v, boardFile: path.join(v, config.boardPathFor(cfg, name)), lang: vault.languageFor(cfg, name) || 'en', sid: sessionOf(flags).sid, budgets: cfg.budgets, agent: str(flags.agent) },
   };
 }
 
@@ -120,6 +120,17 @@ function routingWarning(env, ws) {
   return seg ? `cwd folder "${seg}" is not a project (no hub, not a repo): added to the workspace root; pass --project <p> to choose` : null;
 }
 
+// What a move did: the lane, a card moved alone, the checkbox ticked (or why none was) in the linked note section.
+function moveReport(r, status) {
+  const lines = [`${r.name} → ${status}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
+  if (r.ticked) lines.push(`ticked in ${r.ticked.note}#${r.ticked.heading}: ${r.ticked.line}`);
+  if (r.todoOpen) {
+    const t = r.todoOpen;
+    lines.push(`nothing ticked in ${t.note}#${t.heading} (${t.error ? t.error : 'no single match'}); open: ${t.open.join('; ') || 'none'} — brain note tick "${t.note}" "<text>"`);
+  }
+  return lines.join('\n');
+}
+
 function cmdItems(env, kind, sub, args) {
   const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
@@ -138,7 +149,7 @@ function cmdItems(env, kind, sub, args) {
       }
       const r = kind === 'feature'
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
-        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo' });
+        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo) });
       const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (title kept: ${r.title})` : '';
       const warning = routingWarning(env, ws);
       return out(env, { name: r.name, title: r.title, file: r.file, ...(warning ? { warning } : {}) }, `${kind} added: ${r.name} → ${rel(ctx, r.file)}${kept}${warning ? `\n${warning}` : ''}`);
@@ -153,15 +164,12 @@ function cmdItems(env, kind, sub, args) {
       const text = tasks.showItem(ctx, itemName(), { section: str(flags.section), maxChars: max > 0 ? max : 4000 });
       return out(env, { text }, text);
     }
-    case 'move': {
-      const r = tasks.moveItem(ctx, itemName(), requireArg(args[1], 'status'));
-      return out(env, r, `${r.name} → ${args[1]}`);
-    }
+    case 'move':
     case 'done':
     case 'discard': {
-      const status = sub === 'done' ? 'completed' : 'discarded';
-      const r = tasks.moveItem(ctx, itemName(), status);
-      return out(env, r, `${r.name} → ${status}`);
+      const status = sub === 'move' ? requireArg(args[1], 'status') : sub === 'done' ? 'completed' : 'discarded';
+      const r = tasks.moveItem(ctx, itemName(), status, { commits: list(flags.commit), reason: str(flags.reason) });
+      return out(env, r, moveReport(r, status));
     }
     case 'block':
     case 'unblock': {
@@ -876,6 +884,60 @@ function attentionCommand(env, sub, args) {
   }
 }
 
+const hhmmOf = (iso) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+// Small edits to one note (append, tick, verify) and claims on notes for agents working in parallel.
+function cmdNote(env, sub, args) {
+  const notes = require('./lib/notes');
+  const claims = require('./lib/claims');
+  const { ctx } = workspaceCtx(env);
+  const { flags } = env;
+  const now = env.now || new Date();
+  ctx.now = now;
+  const agent = ctx.agent || claims.MAIN;
+  const name = () => requireArg(args[0], 'note name');
+  switch (sub) {
+    case 'append': {
+      const section = requireArg(str(flags.section), '--section <heading>');
+      let text = str(flags.text);
+      if (str(flags['text-file'])) text = fs.readFileSync(path.resolve(env.cwd, str(flags['text-file'])), 'utf8');
+      requireArg(text, '--text <markdown> or --text-file <path>');
+      const r = notes.append(ctx, name(), { section, text });
+      return out(env, r, `appended to ${path.basename(r.file, '.md')}#${section}${r.created ? ' (new section)' : ''}`);
+    }
+    case 'tick': {
+      const r = notes.tick(ctx, name(), requireArg(args.slice(1).join(' '), 'checkbox text'), { section: str(flags.section) });
+      return out(env, r, `ticked: ${r.line.trim()}`);
+    }
+    case 'verify': {
+      const proof = requireArg(str(flags.proof), '--proof <proof>');
+      const r = notes.verify(ctx, name(), requireArg(args.slice(1).join(' '), 'line text'), { proof });
+      return out(env, r, `verified: ${r.line.trim()}`);
+    }
+    case 'claim': {
+      const file = notes.resolve(ctx, name());
+      const minutes = Number(str(flags.minutes) || claims.DEFAULT_MINUTES);
+      if (!(minutes > 0)) throw new CliError(2, 'bad --minutes: a number above 0');
+      const c = claims.claim(ctx.vault, file, agent, { minutes, now });
+      return out(env, c, `claimed ${c.file} for ${c.agent} until ${hhmmOf(c.until)}`);
+    }
+    case 'release': {
+      const file = notes.resolve(ctx, name());
+      const done = claims.release(ctx.vault, file, agent, now);
+      return out(env, { released: done }, done ? `released ${rel(ctx, file)}` : `not claimed: ${rel(ctx, file)}`);
+    }
+    case 'claims': {
+      const all = claims.list(ctx.vault, now);
+      return out(env, all, all.length ? all.map((c) => `- ${c.file} — ${c.agent} until ${hhmmOf(c.until)}`).join('\n') : 'no claims');
+    }
+    default:
+      throw new CliError(2, `unknown note command: ${sub}`);
+  }
+}
+
 // Mutating commands run under the vault lock (another session may be writing the same files).
 function locked(env, fn) {
   let v = null;
@@ -930,7 +992,14 @@ function notWritable(e) {
 const ERRORS = {
   'name-taken': (e) => new CliError(6, `name taken: ${e.file}`),
   'not-found': () => new CliError(2, 'not found'),
-  'not-an-item': () => new CliError(2, 'not a task or issue'),
+  'not-an-item': () => new CliError(2, 'not a task or issue, and no card on a board'),
+  claimed: (e) => new CliError(9, `claimed by ${e.by} until ${hhmmOf(e.until)}: ${e.file} — wait, or ask the agent that holds it to release it`),
+  protected: () => new CliError(2, 'refused: generated files, boards, Home.md and the archive are not edited by note commands'),
+  'no-match': (e) => new CliError(2, `no ${e.open && e.open.length ? 'open checkbox' : 'line'} matches "${e.query}"${e.open && e.open.length ? `; open: ${e.open.join('; ')}` : ''}`),
+  ambiguous: (e) => new CliError(2, `several lines match "${e.query}": ${e.matches.join('; ')} — give more of the text`),
+  'no-section': (e) => new CliError(2, `no section "${e.section}"`),
+  'bad-sha': (e) => new CliError(2, `bad commit "${e.sha}": 7 to 40 hex characters`),
+  'todo-not-found': (e) => new CliError(2, `--todo: no note named "${e.note}"`),
   'bad-status': () => new CliError(2, 'bad status: use todo | in-progress | completed | discarded'),
   'bad-kind': () => new CliError(2, 'bad kind'),
   'empty-title': () => new CliError(2, 'empty title'),
@@ -955,7 +1024,7 @@ const ERRORS = {
   'empty-question': () => new CliError(2, 'empty question'),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1054,6 +1123,9 @@ async function main(argv, io = {}) {
         break;
       case 'checkpoint':
         cmdCheckpoint(env);
+        break;
+      case 'note':
+        locked(env, () => cmdNote(env, sub, rest));
         break;
       case 'attention':
         cmdAttention(env, sub, rest);

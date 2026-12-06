@@ -1,0 +1,111 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const { join } = require('node:path');
+const { read, write, makeVault, io } = require('./helpers');
+const { main } = require('../scripts/brain');
+
+const SPEC = '---\ntype: spec\n---\n# Upload spec\n\n## TODO\n- [ ] Resume uploads\n- [ ] Retry on timeout\n';
+
+async function run(m, args, cwd) {
+  const o = io();
+  const code = await main(['--config', m.cfgFile, '--session', 'sess-cli-0001', ...args], { cwd: cwd || m.code, ...o });
+  return { code, out: o.text(), err: o.errText() };
+}
+
+function setup() {
+  const m = makeVault();
+  write(join(m.vault, '10_Notes', 'Upload spec.md'), SPEC);
+  return m;
+}
+
+test('note append / tick / verify from the CLI', async () => {
+  const m = setup();
+  const file = join(m.vault, '10_Notes', 'Upload spec.md');
+  let r = await run(m, ['note', 'append', 'Upload spec', '--section', 'TODO', '--text', '- [ ] Progress bar']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /appended to Upload spec#TODO/);
+  const long = join(m.t, 'long.md');
+  fs.writeFileSync(long, 'line one\nline two\n');
+  r = await run(m, ['note', 'append', 'Upload spec', '--section', 'Notes', '--text-file', long]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(read(file), /## Notes\n\nline one\nline two\n$/);
+  r = await run(m, ['note', 'tick', 'Upload spec', 'resume']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /ticked: - \[x\] Resume uploads/);
+  r = await run(m, ['note', 'tick', 'Upload spec', 'nothing']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /no open checkbox matches "nothing"; open: Retry on timeout; Progress bar/);
+  r = await run(m, ['note', 'verify', 'Upload spec', 'Retry on timeout', '--proof', 'test passes']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(read(file), /- \[ \] Retry on timeout — verified \d{4}-\d{2}-\d{2}: test passes/);
+  r = await run(m, ['note', 'verify', 'Upload spec', 'Progress']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /missing --proof/);
+});
+
+test('note claim / claims / release; a claimed note refuses other agents with exit 9', async () => {
+  const m = setup();
+  let r = await run(m, ['note', 'claim', 'Upload spec', '--agent', 'helper-a', '--minutes', '30']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /claimed 10_Notes\/Upload spec\.md for helper-a until \d\d:\d\d/);
+  r = await run(m, ['note', 'claims']);
+  assert.match(r.out, /10_Notes\/Upload spec\.md — helper-a until/);
+  r = await run(m, ['note', 'tick', 'Upload spec', 'resume', '--agent', 'helper-b']);
+  assert.equal(r.code, 9);
+  assert.match(r.err, /claimed by helper-a until \d\d:\d\d/);
+  r = await run(m, ['note', 'tick', 'Upload spec', 'resume', '--agent', 'helper-a']);
+  assert.equal(r.code, 0, r.err);
+  r = await run(m, ['note', 'release', 'Upload spec', '--agent', 'helper-a']);
+  assert.equal(r.code, 0, r.err);
+  r = await run(m, ['note', 'claims']);
+  assert.match(r.out, /no claims/);
+});
+
+test('task add --todo, done --commit, discard --reason from the CLI', async () => {
+  const m = setup();
+  let r = await run(m, ['task', 'add', 'Retry on timeout', '--todo', 'Upload spec']);
+  assert.equal(r.code, 0, r.err);
+  r = await run(m, ['task', 'done', 'Retry on timeout', '--commit', 'abc1234', '--commit', 'def5678']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /Retry on timeout → completed\nticked in Upload spec#TODO: - \[x\] Retry on timeout/);
+  r = await run(m, ['task', 'add', 'Something new', '--todo', 'Upload spec#TODO']);
+  r = await run(m, ['task', 'done', 'Something new']);
+  assert.match(r.out, /nothing ticked in Upload spec#TODO \(no single match\); open: Resume uploads — brain note tick "Upload spec" "<text>"/);
+  r = await run(m, ['task', 'add', 'Gone']);
+  r = await run(m, ['task', 'discard', 'Gone', '--reason', 'removed from the code']);
+  assert.equal(r.code, 0, r.err);
+  r = await run(m, ['task', 'done', 'Gone', '--commit', 'zz']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /bad commit "zz": 7 to 40 hex characters/);
+  r = await run(m, ['task', 'add', 'Bad link', '--todo', 'No such note']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /--todo: no note named "No such note"/);
+  r = await run(m, ['task', 'done', 'Gone', '--reason', 'x']);
+  assert.equal(r.code, 2, 'reason belongs to discard only');
+});
+
+test('done on a spec card moves the card only and says so', async () => {
+  const m = setup();
+  write(m.board, read(m.board).replace('## ToDo\n', '## ToDo\n\n- [ ] [[Upload spec]]\n'));
+  const r = await run(m, ['task', 'done', 'Upload spec']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /Upload spec → completed \(card only: spec note\)/);
+  write(join(m.vault, '10_Notes', 'Bare.md'), '# Bare\n');
+  const r2 = await run(m, ['task', 'done', 'Bare']);
+  assert.equal(r2.code, 2);
+  assert.match(r2.err, /not a task or issue, and no card on a board/);
+});
+
+test('every new command has help', async () => {
+  const m = setup();
+  for (const args of [['note'], ['note', 'append', '--help'], ['task', 'done', '--help'], ['help']]) {
+    const r = await run(m, args);
+    assert.ok(r.out.length + r.err.length > 0, args.join(' '));
+  }
+  assert.match((await run(m, ['note', 'append', '--help'])).out, /--text-file/);
+  assert.match((await run(m, ['task', 'done', '--help'])).out, /--commit/);
+  assert.match((await run(m, ['help'])).out, /note append\|tick\|verify\|claim\|release\|claims/);
+});

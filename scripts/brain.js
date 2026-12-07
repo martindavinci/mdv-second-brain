@@ -1128,6 +1128,20 @@ function cmdTimeline(env) {
   return out(env, { from: from.toISOString(), rows: tl.rows, totals: tl.totals }, steps.text(tl, { title, sessions: all }));
 }
 
+// Where each lesson goes: possible duplicates and the destinations that exist for the cwd. Read only.
+function cmdDistil(env, args) {
+  const lessons = require('./lib/lessons');
+  const { name: ws, ctx } = workspaceCtx(env);
+  const file = str(env.flags['text-file']);
+  const list = file
+    ? readTextFile(path.resolve(env.cwd, file)).split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim()).filter(Boolean)
+    : [requireArg(args.join(' ').trim(), 'lesson text (or --text-file with one lesson per line)')];
+  const dest = lessons.destinations({ cwd: env.cwd, home: env.home || require('node:os').homedir(), vault: ctx.vault, project: cwdProject(env, ws) });
+  const files = [...dest.repo, ...dest.memory, ...dest.machine];
+  const res = list.map((lesson) => ({ lesson, duplicates: lessons.duplicates(lesson, { vault: ctx.vault, files }) }));
+  return out(env, { lessons: res, destinations: dest }, res.map((r) => lessons.text(r.lesson, r.duplicates, dest)).join('\n\n'));
+}
+
 // Mutating commands run under the vault lock (another session may be writing the same files).
 function locked(env, fn) {
   let v = null;
@@ -1220,7 +1234,7 @@ const ERRORS = {
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|question|audit|claim|release|claims|step|timeline|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|question|audit|claim|release|claims|step|timeline|distil|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1331,6 +1345,9 @@ async function main(argv, io = {}) {
         break;
       case 'attention':
         cmdAttention(env, sub, rest);
+        break;
+      case 'distil':
+        cmdDistil(env, args);
         break;
       case 'step':
         cmdStep(env, sub, rest);

@@ -103,6 +103,7 @@ const FLAGS = {
   'note release': { usage: 'brain note release "<note>" --agent <id>', flags: {} },
   claim: { usage: 'brain claim <resource> [<resource>…] (a shared resource: build machine, upload, test device; every session sees it)', flags: { until: '<done|HH:MM|<n>m|<n>h> how long (default done: until released, at most 24h)', note: '<text> what it is for' } },
   release: { usage: 'brain release <resource> [<resource>…]', flags: { force: 'free a resource another session holds (only when the user says so)' } },
+  distil: { usage: 'brain distil "<lesson>" (possible duplicates and where it can go: repo, agent memory, vault, this machine; writes nothing)', flags: { 'text-file': '<path> one lesson per line' } },
   'step start': { usage: 'brain step start "<name>" (a step of this session: build, upload, test run; the running one ends)', flags: {} },
   'step end': { usage: 'brain step end (ends the running step)', flags: {} },
   timeline: { usage: 'brain timeline (the steps of this session with durations and checkpoint lines, then the steps by time)', flags: { since: '<YYYY-MM-DD|<n>m|<n>h|<n>d> from when (default today)', all: 'the steps of every session' } },

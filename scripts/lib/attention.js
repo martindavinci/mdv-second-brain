@@ -313,7 +313,7 @@ function outgoingItems(ctx, brain = () => null) {
     if (q.date < g.oldest) g.oldest = q.date;
     groups.set(key, g);
   }
-  return [...groups].map(([key, g]) => item('questions-to-send', { ref: key, title: `${plural(g.n, 'question')} for ${g.to}`, detail: `oldest queued ${g.oldest}; once sent and answered: brain question done`, actions: [brain('Export', ['question', 'export', '--to', g.to]), openNote('Open note', g.file)] }));
+  return [...groups].map(([key, g]) => item('questions-to-send', { ref: key, title: `${plural(g.n, 'question')} for ${g.to}`, detail: `oldest queued ${g.oldest}; the answers come back with brain question import <file>`, actions: [brain('Export', ['question', 'export', '--to', g.to]), openNote('Open note', g.file)] }));
 }
 
 function collectLocal(ctx, cfg, ws, opts = {}) {

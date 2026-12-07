@@ -671,25 +671,47 @@ function cmdQuestion(env, sub, args) {
       return out(env, r, `question for ${r.to} queued → ${rel(ctx, r.file)}`);
     }
     case 'list': {
-      const all = questions.list(ctx, { to: str(flags.to) });
-      if (!all.length) return out(env, all, 'no open questions');
+      const withClosed = !!flags.all;
+      const all = questions.list(ctx, { to: str(flags.to), all: withClosed });
+      if (!all.length) return out(env, all, withClosed ? 'no questions' : 'no open questions');
       const groups = [...new Set(all.map((q) => q.to))];
+      const show = (q) => `- ${q.date} — ${q.text}${q.project ? ` (${q.project})` : ''}${q.answer ? ` → ${q.answer}` : ''}${!q.open && q.status !== 'answered' ? ` [${q.status}]` : ''}`;
       return out(env, all, groups.flatMap((g) => {
         const qs = all.filter((q) => q.to === g);
-        return [`${g}: ${qs.length} open`, ...qs.map((q) => `- ${q.date} — ${q.text}${q.project ? ` (${q.project})` : ''}`)];
+        const open = qs.filter((q) => q.open).length;
+        return [`${g}: ${open} open${withClosed ? `, ${qs.length - open} closed` : ''}`, ...qs.map(show)];
       }).join('\n'));
     }
     case 'export': {
       const md = questions.exportText(ctx, { to: to() });
-      if (!str(flags.out)) return out(env, { markdown: md }, md.trimEnd());
-      const file = path.resolve(env.cwd, str(flags.out));
+      const target = str(flags.out);
+      if (!target) return out(env, { markdown: md }, md.trimEnd());
+      const file = path.resolve(env.cwd, target);
+      // a folder: a new dated file in it, never an old export rewritten
+      if (/[\\/]$/.test(target) || (fs.existsSync(file) && fs.statSync(file).isDirectory())) {
+        const made = questions.exportFile(ctx, { to: to(), dir: file });
+        return out(env, { file: made }, `written: ${made}`);
+      }
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, md);
       return out(env, { file }, `written: ${file}`);
     }
+    case 'import': {
+      const group = to();
+      const dry = !!flags['dry-run'];
+      const r = questions.importAnswers(ctx, { to: group, text: readTextFile(path.resolve(env.cwd, requireArg(args[0], 'file of the filled export'))), dryRun: dry });
+      const lines = [];
+      const block = (title, xs) => xs.length && lines.push(`${title}: ${xs.length}`, ...xs);
+      block(dry ? 'would be answered' : 'answered', r.answered.map((a) => `- ${a.text} → ${a.answer}`));
+      block('still open', r.open.map((t) => `- ${t}`));
+      block('already closed', r.already.map((t) => `- ${t}`));
+      block('not matched (not in the questions note)', r.unmatched.map((t) => `- ${t}`));
+      if (r.answered.length) lines.push(`compare each answer with the work already released: brain question done "<text>" --to ${group} --status superseded|changes-released`);
+      return out(env, r, lines.join('\n') || 'no questions in the file');
+    }
     case 'done': {
-      const r = questions.done(ctx, { to: to(), query: requireArg(args.join(' '), 'question text'), answer: str(flags.answer) });
-      return out(env, r, `answered: ${r.line}`);
+      const r = questions.done(ctx, { to: to(), query: requireArg(args.join(' '), 'question text'), answer: str(flags.answer), status: str(flags.status) });
+      return out(env, r, `${r.status}: ${r.line}`);
     }
     default:
       throw new CliError(2, `unknown question command: ${sub}`);
@@ -1157,6 +1179,7 @@ const ERRORS = {
   'not-a-question': (e) => new CliError(2, `attention done is only for questions: a ${e.kind} item leaves the queue once it is solved; snooze it instead`),
   'resource-claimed': (e) => new CliError(9, `${e.name} is held by ${e.holder} since ${hhmmOf(e.since)}${e.note ? ` (${e.note})` : ''} — wait, or ask that session or the user to release it`),
   'empty-question': () => new CliError(2, 'empty question'),
+  'bad-question-status': () => new CliError(2, 'bad --status: answered | superseded | changes-released'),
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 

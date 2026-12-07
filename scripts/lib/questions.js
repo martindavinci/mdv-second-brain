@@ -1,7 +1,8 @@
 'use strict';
 // Questions for another group (a team, a client): collected while working, one note per group, exported as a
 // self-contained markdown to send. Not the attention queue, which holds questions for the user.
-// A line: `- [ ] <date> — <question>[ · project: <p>]`, once answered `- [x] … · answer: <a>`.
+// A line: `- [ ] <date> — <question>[ · project: <p>]`, once closed `- [x] …[ · answer: <a>][ · status: <s>]` (no status:
+// answered; else superseded, or changes-released when the answer changes work already released).
 const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
@@ -12,13 +13,15 @@ const state = require('./state');
 const { noteName, ymd } = require('./names');
 
 const WORDS = {
-  en: { note: 'Questions', for: 'Questions for', general: 'General' },
-  it: { note: 'Domande', for: 'Domande per', general: 'Generale' },
+  en: { note: 'Questions', for: 'Questions for', general: 'General', answer: 'Answer' },
+  it: { note: 'Domande', for: 'Domande per', general: 'Generale', answer: 'Risposta' },
 };
 const wordsOf = (lang) => WORDS[lang] || WORDS.en;
 const LINE = /^- \[( |x|X)\] (\d{4}-\d{2}-\d{2}) — (.*)$/;
 const PROJECT = ' · project: ';
 const ANSWER = ' · answer: ';
+const STATUS = ' · status: ';
+const STATUSES = ['answered', 'superseded', 'changes-released'];
 const dir = (ctx) => path.join(ctx.vault, '10_Notes');
 const plain = (s) => s.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, '$1');
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -72,50 +75,84 @@ function add(ctx, { to, text, project }) {
   });
 }
 
-function parse(file) {
-  return fs.readFileSync(file, 'utf8').split('\n').map((l) => LINE.exec(notes.bare(l))).filter(Boolean).map((m) => {
-    let rest = m[3];
-    let answer = null;
-    let project = null;
-    const a = rest.lastIndexOf(ANSWER);
-    if (a >= 0 && m[1] !== ' ') [rest, answer] = [rest.slice(0, a), rest.slice(a + ANSWER.length)];
-    const p = rest.lastIndexOf(PROJECT);
-    if (p >= 0) [rest, project] = [rest.slice(0, p), rest.slice(p + PROJECT.length)];
-    return { open: m[1] === ' ', date: m[2], text: rest, project, answer };
-  });
+function parseLine(line) {
+  const m = LINE.exec(notes.bare(line));
+  if (!m) return null;
+  const open = m[1] === ' ';
+  let rest = m[3];
+  let answer = null;
+  let project = null;
+  let status = open ? 'open' : 'answered';
+  const cut = (tag) => {
+    const k = rest.lastIndexOf(tag);
+    if (k < 0) return null;
+    const v = rest.slice(k + tag.length);
+    rest = rest.slice(0, k);
+    return v;
+  };
+  if (!open) {
+    const st = rest.lastIndexOf(STATUS);
+    if (st >= 0 && STATUSES.includes(rest.slice(st + STATUS.length).trim())) status = cut(STATUS).trim();
+    answer = cut(ANSWER);
+  }
+  project = cut(PROJECT);
+  return { open, date: m[2], text: rest, project, answer, status };
 }
 
-function list(ctx, { to } = {}) {
+const lineOf = (q) => `- [${q.open ? ' ' : 'x'}] ${q.date} — ${q.text}${q.project ? `${PROJECT}${q.project}` : ''}${q.answer ? `${ANSWER}${q.answer}` : ''}${!q.open && q.status && q.status !== 'answered' ? `${STATUS}${q.status}` : ''}`;
+
+function parse(file) {
+  return fs.readFileSync(file, 'utf8').split('\n').map(parseLine).filter(Boolean);
+}
+
+// The open questions (with `all`, the closed ones too).
+function list(ctx, { to, all = false } = {}) {
   const want = to ? String(to).toLowerCase() : null;
   return groupFiles(ctx)
     .filter((g) => !want || String(g.data.to).toLowerCase() === want)
-    .flatMap((g) => parse(g.file).filter((q) => q.open).map((q) => ({ to: String(g.data.to), file: g.file, ...q })));
+    .flatMap((g) => parse(g.file).filter((q) => all || q.open).map((q) => ({ to: String(g.data.to), file: g.file, ...q })));
 }
 
-function done(ctx, { to, query, answer }) {
+const norm = (s) => plain(String(s)).toLowerCase().replace(/\s+/g, ' ').trim();
+
+// The one question line containing the text: an open one first, else a closed one (to change its status).
+function findLine(files, query) {
+  const q = norm(query);
+  const hits = [];
+  for (const file of files) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.forEach((l, i) => {
+      const p = parseLine(l);
+      if (p && norm(p.text).includes(q)) hits.push({ file, i, q: p });
+    });
+  }
+  const open = hits.filter((h) => h.q.open);
+  const pick = open.length ? open : hits;
+  if (!pick.length) {
+    const openTexts = files.flatMap((f) => parse(f).filter((x) => x.open).map((x) => x.text));
+    throw Object.assign(new Error('no-match'), { query, open: openTexts });
+  }
+  if (pick.length > 1) throw Object.assign(new Error('ambiguous'), { query, matches: pick.map((h) => h.q.text) });
+  return pick[0];
+}
+
+function close(ctx, hit, { answer, status }) {
+  claims.check(ctx.vault, hit.file, ctx.agent, ctx.now || new Date());
+  const lines = fs.readFileSync(hit.file, 'utf8').split('\n');
+  const cr = lines[hit.i].endsWith('\r') ? '\r' : '';
+  const a = oneLine(answer);
+  const q = { ...hit.q, open: false, answer: a || hit.q.answer, status: status || (hit.q.open ? 'answered' : hit.q.status) };
+  lines[hit.i] = lineOf(q) + cr;
+  touch(ctx, hit.file, lines.join('\n'));
+  return { file: hit.file, line: lineOf(q), status: q.status };
+}
+
+// Closes one question (answered by default), or changes the status or answer of a closed one.
+function done(ctx, { to, query, answer, status }) {
+  if (status !== undefined && !STATUSES.includes(status)) throw Object.assign(new Error('bad-question-status'), { status });
   const files = filesFor(ctx, to);
   if (!files.length) throw Object.assign(new Error('no-questions'), { to });
-  return lock.withLock(ctx.vault, () => {
-    let last = null;
-    for (const file of files) {
-      claims.check(ctx.vault, file, ctx.agent, ctx.now || new Date());
-      const lines = fs.readFileSync(file, 'utf8').split('\n');
-      let r;
-      try {
-        r = notes.tickLines(lines, query);
-      } catch (e) {
-        if (e.message !== 'no-match') throw e;
-        last = e;
-        continue;
-      }
-      const a = oneLine(answer);
-      const cr = lines[r.i].endsWith('\r') ? '\r' : '';
-      if (a) lines[r.i] = `${notes.bare(lines[r.i])}${ANSWER}${a}${cr}`;
-      touch(ctx, file, lines.join('\n'));
-      return { file, line: notes.bare(lines[r.i]) };
-    }
-    throw last;
-  });
+  return lock.withLock(ctx.vault, () => close(ctx, findLine(files, query), { answer, status }));
 }
 
 // The open questions for a group as markdown to send: no vault links, grouped by project.
@@ -129,8 +166,70 @@ function exportText(ctx, { to }) {
     groups.set(k, [...(groups.get(k) || []), q]);
   }
   const out = [`# ${w.for} ${open[0].to} — ${ymd(ctx.now || new Date())}`, ''];
-  for (const [k, qs] of groups) out.push(`## ${k}`, '', ...qs.map((q, i) => `${i + 1}. ${plain(q.text)}`), '');
+  for (const [k, qs] of groups) out.push(`## ${k}`, '', ...qs.flatMap((q, i) => [`${i + 1}. ${plain(q.text)}`, `   ${w.answer}:`]), '');
   return out.join('\n');
 }
 
-module.exports = { add, list, done, exportText };
+// A new file in the folder each time (never an old one rewritten): "<Questions for g> — <date>.md", " (2)" when taken.
+function exportFile(ctx, { to, dir }) {
+  const md = exportText(ctx, { to });
+  const w = wordsOf(ctx.lang);
+  const base = noteName(`${w.for} ${list(ctx, { to })[0].to} — ${ymd(ctx.now || new Date())}`);
+  fs.mkdirSync(dir, { recursive: true });
+  for (let n = 1; ; n++) {
+    const file = path.join(dir, `${base}${n > 1 ? ` (${n})` : ''}.md`);
+    try {
+      fs.writeFileSync(file, md, { flag: 'wx' });
+      return file;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+  }
+}
+
+// The items of a filled export: "1. <question>" and the text after it (an "Answer:" label dropped) up to the next one.
+function readFilled(text) {
+  const items = [];
+  let cur = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    const item = /^\d+[.)]\s+(.*)$/.exec(line);
+    if (item) {
+      cur = { text: item[1].trim(), answer: [] };
+      items.push(cur);
+    } else if (/^#/.test(line)) cur = null;
+    else if (cur && line) cur.answer.push(line.replace(/^[-*]?\s*\**(answer|risposta)\**\s*:\s*/i, ''));
+  }
+  return items.map((i) => ({ text: i.text, answer: oneLine(i.answer.join(' ')) }));
+}
+
+// Answers from a filled export back into the questions note: non-empty ones close their question (answered).
+function importAnswers(ctx, { to, text, dryRun = false }) {
+  const files = filesFor(ctx, to);
+  if (!files.length) throw Object.assign(new Error('no-questions'), { to });
+  const res = { answered: [], open: [], unmatched: [], already: [] };
+  const run = () => {
+    for (const it of readFilled(text)) {
+      const want = norm(it.text);
+      const hits = [];
+      for (const file of files) {
+        fs.readFileSync(file, 'utf8').split('\n').forEach((l, i) => {
+          const p = parseLine(l);
+          if (p && norm(p.text) === want) hits.push({ file, i, q: p });
+        });
+      }
+      const hit = hits.find((h) => h.q.open) || hits[0];
+      if (!hit) res.unmatched.push(it.text);
+      else if (!hit.q.open) res.already.push(hit.q.text);
+      else if (!it.answer) res.open.push(hit.q.text);
+      else {
+        res.answered.push({ text: hit.q.text, answer: it.answer, project: hit.q.project });
+        if (!dryRun) close(ctx, hit, { answer: it.answer, status: 'answered' });
+      }
+    }
+    return res;
+  };
+  return dryRun ? run() : lock.withLock(ctx.vault, run);
+}
+
+module.exports = { add, list, done, exportText, exportFile, importAnswers, STATUSES };

@@ -26,13 +26,13 @@ test('timeline: durations, untracked gaps, running step, checkpoint markers, tot
     { session: 'aaaa1111', name: 'deploy', start: at(10, 5).toISOString(), end: at(10, 50).toISOString() },
     { session: 'aaaa1111', name: 'smoke test', start: at(10, 52).toISOString(), end: null },
   ];
-  const t = steps.timeline(entries, { from: at(0), now: at(11, 4), markers: [{ at: at(10, 30), text: 'patch uploaded' }] });
+  const t = steps.timeline(entries, { from: at(0), now: at(11, 4), markers: [{ at: at(10, 30), text: 'package uploaded' }] });
   assert.equal(steps.text(t, { title: 'timeline 2026-12-07 (this session)' }), [
     'timeline 2026-12-07 (this session)',
     '09:00–09:40  40m  build',
     '09:40–10:05  25m  untracked',
     '10:05–10:50  45m  deploy',
-    '  10:30 · patch uploaded',
+    '  10:30 · package uploaded',
     '10:52–now    12m  smoke test (running)',
     'by time: deploy 45m (37%), build 40m (33%), untracked 25m (20%), smoke test 12m (10%)',
   ].join('\n'));

@@ -21,9 +21,9 @@ test('a resource is held by one holder; the same holder refreshes it; others get
 
 test('several resources at once: none is taken when one is held', () => {
   const { vault } = makeVault();
-  resources.claim(vault, ['slot2'], 'a', { now: at(9) });
-  assert.throws(() => resources.claim(vault, ['slot1', 'slot2'], 'b', { now: at(9) }), /resource-claimed/);
-  assert.deepEqual(resources.list(vault, at(9)).map((c) => c.name), ['slot2']);
+  resources.claim(vault, ['device2'], 'a', { now: at(9) });
+  assert.throws(() => resources.claim(vault, ['device1', 'device2'], 'b', { now: at(9) }), /resource-claimed/);
+  assert.deepEqual(resources.list(vault, at(9)).map((c) => c.name), ['device2']);
 });
 
 test('until a time or for a while; release by the holder, or forced', () => {
@@ -76,8 +76,8 @@ test('brain claim / release / claims between two sessions', async () => {
 
 test('checkpoint reminds the holder of what it holds', async () => {
   const m = makeVault();
-  await cli(m, ['claim', 'slot3', '--until', '2h']);
+  await cli(m, ['claim', 'device2', '--until', '2h']);
   const r = await cli(m, ['checkpoint', '--log', 'x']);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.text, /you hold: slot3 \(until 16:00\) — brain release slot3 when done/);
+  assert.match(r.text, /you hold: device2 \(until 16:00\) — brain release device2 when done/);
 });

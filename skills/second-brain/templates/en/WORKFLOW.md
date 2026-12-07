@@ -20,7 +20,9 @@ Questions, reads, exploration and trivial touch-ups create nothing.
 | Post mortem | lessons in the feature + `<project> — Post Mortem <date>.md` |
 | Spec or plan written in chat | summary in the feature (summary, rules, open decisions, sources) + TODOs in the task; never a full copy |
 | Stable decision | one line in `DECISIONS.md` + details in the linked note |
-| Question for another team or person | `brain question add --to <group>`; `brain question export --to <group>` gives the markdown to send |
+| Question for another team or person | `brain question add --to <group>`; `brain question export --to <group> --out <folder>/` writes a new file with the open ones to send; the filled file comes back with `brain question import <file> --to <group>`; then mark answers that are no longer needed `--status superseded` and those that change released work `--status changes-released` (`brain question done`) |
+| Lesson at the end of a piece of work | `brain distil "<lesson>"` shows lines that already say it and where it can go: the repo (how to work in it), the agent's memory (the user's preferences), the vault (project knowledge), this machine (paths, tools) |
+| Summary for people outside the vault | `brain recap --since <tag or date> --audience "<who>"`: closed work, commits and changed notes; write only what they notice, then what comes next and what is needed from them |
 | Work in progress | checkpoint (Status / Next / Open) of your daily session section |
 
 ## Project hub
@@ -35,5 +37,9 @@ idea → feature `proposed` + task → In Progress → Completed → feature `av
 ## Checking status notes
 `brain audit` lists notes with ❌ 🟡 ❓ or open TODOs, oldest first. Check each line against the code; mark what you checked with `brain note verify "<note>" "<line>" --proof "<commit, test or file>"` (it writes ` — verified <date>: <proof>`), tick done TODOs with `brain note tick`. Never delete the line.
 
-## Parallel agents
+## Parallel agents and sessions
 Each agent that writes the vault runs the CLI with `--agent <name>` and first runs `brain note claim "<note>"` for the notes it owns, `brain note release` at the end. A claimed note refuses CLI writes from other agents (exit 9).
+A resource only one session can use at a time (a build machine, an upload, a test device): `brain claim <name> --note "<why>" [--until done|HH:MM|2h]` before using it, `brain release <name>` after. Every session sees the claims at start and when they change; exit 9 means another session holds it: wait, or ask.
+
+## Where the time goes
+`brain step start "<step>"` before long work (a build, a deploy, a test run), `brain step end` after; `brain timeline` lists the steps with their durations, the untracked gaps and the checkpoint lines.

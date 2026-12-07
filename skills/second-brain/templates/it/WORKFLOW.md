@@ -20,7 +20,9 @@ Domande, letture, esplorazione e ritocchi banali non creano nulla.
 | Post mortem | lezioni nella feature + `<progetto> — Post Mortem <data>.md` |
 | Spec o plan scritti in chat | sintesi nella feature (riepilogo, regole, decisioni aperte, fonti) + TODO nel task; mai copia integrale |
 | Decisione stabile | una riga in `DECISIONS.md` + dettagli nella nota linkata |
-| Domanda per un altro team o persona | `brain question add --to <gruppo>`; `brain question export --to <gruppo>` dà il markdown da inviare |
+| Domanda per un altro team o persona | `brain question add --to <gruppo>`; `brain question export --to <gruppo> --out <cartella>/` scrive un file nuovo con le sole aperte da inviare; il file compilato torna con `brain question import <file> --to <gruppo>`; poi le risposte non più necessarie vanno segnate `--status superseded` e quelle che cambiano il rilasciato `--status changes-released` (`brain question done`) |
+| Lezione a fine lavoro | `brain distil "<lezione>"` mostra le righe che la dicono già e dove può andare: la repo (come ci si lavora), la memoria dell'agente (preferenze dell'utente), il vault (conoscenza del progetto), questa macchina (percorsi, strumenti) |
+| Riepilogo per chi non usa il vault | `brain recap --since <tag o data> --audience "<chi>"`: lavoro chiuso, commit e note cambiate; scrivi solo ciò che notano, poi cosa arriva dopo e cosa serve da loro |
 | Lavoro in corso | checkpoint (Stato / Next / Aperto) della tua sezione di sessione nella daily |
 
 ## Hub di progetto
@@ -35,5 +37,9 @@ idea → feature `proposed` + task → In Progress → Completed → feature `av
 ## Verifica delle note di stato
 `brain audit` elenca le note con ❌ 🟡 ❓ o TODO aperti, dalla più vecchia. Controlla ogni riga sul codice; segna ciò che hai verificato con `brain note verify "<nota>" "<riga>" --proof "<commit, test o file>"` (scrive ` — verificato il <data>: <prova>`), spunta i TODO fatti con `brain note tick`. Mai cancellare la riga.
 
-## Agenti in parallelo
+## Agenti e sessioni in parallelo
 Ogni agente che scrive il vault usa la CLI con `--agent <nome>` e prima lancia `brain note claim "<nota>"` per le note che gestisce, `brain note release` alla fine. Una nota con claim rifiuta le scritture CLI degli altri agenti (exit 9).
+Una risorsa che può usare una sola sessione alla volta (una macchina di build, un upload, un dispositivo di test): `brain claim <nome> --note "<perché>" [--until done|HH:MM|2h]` prima di usarla, `brain release <nome>` dopo. Ogni sessione vede i claim all'avvio e quando cambiano; exit 9 vuol dire che la tiene un'altra sessione: aspetta, o chiedi.
+
+## Dove va il tempo
+`brain step start "<passo>"` prima di un lavoro lungo (una build, un deploy, i test), `brain step end` dopo; `brain timeline` elenca i passi con la durata, i buchi non tracciati e le righe dei checkpoint.

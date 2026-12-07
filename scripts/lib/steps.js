@@ -8,6 +8,8 @@ const { ymd } = require('./names');
 
 const KEEP_MS = 30 * 86400000;
 const GAP_MS = 5 * 60000;
+// a step still running after this long belongs to a session that ended without `step end`: not counted
+const STALE_MS = 12 * 3600000;
 const fileOf = (vault) => path.join(vault, '.brain', 'steps.json');
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const t = (iso) => new Date(iso).getTime();
@@ -73,11 +75,15 @@ function timeline(entries, { from, now = new Date(), markers = [], gaps = true }
     rows.push(s);
   }
   rows.sort((a, b) => a.start - b.start || (a.gap ? -1 : 1));
-  for (const r of rows) r.ms = (r.end === null ? now.getTime() : r.end) - r.start;
+  for (const r of rows) {
+    r.stale = r.end === null && now.getTime() - r.start > STALE_MS;
+    // a step begun before `from` counts from it
+    r.ms = r.stale ? null : (r.end === null ? now.getTime() : r.end) - Math.max(r.start, from.getTime());
+  }
   const totals = new Map();
-  for (const r of rows) totals.set(r.name, (totals.get(r.name) || 0) + r.ms);
+  for (const r of rows) if (!r.stale) totals.set(r.name, (totals.get(r.name) || 0) + r.ms);
   const marks = markers.filter((m) => m.at.getTime() >= from.getTime()).sort((a, b) => a.at - b.at);
-  return { rows, marks, totals: [...totals].sort((a, b) => b[1] - a[1]) };
+  return { rows, marks, now, totals: [...totals].sort((a, b) => b[1] - a[1]) };
 }
 
 function text(tl, { title, sessions = false } = {}) {
@@ -90,8 +96,12 @@ function text(tl, { title, sessions = false } = {}) {
   const before = tl.rows.length ? tl.marks.filter((m) => m.at.getTime() < tl.rows[0].start) : tl.marks;
   for (const m of before) lines.push(`  ${hhmm(m.at)} · ${m.text}`);
   tl.rows.forEach((r, i) => {
-    const span = `${hhmm(new Date(r.start))}–${r.end === null ? 'now' : hhmm(new Date(r.end))}`.padEnd(11);
-    lines.push(`${span}  ${fmt(r.ms)}  ${r.name}${r.end === null ? ' (running)' : ''}${sessions && !r.gap ? ` · ${r.session}` : ''}`);
+    const when = (ms) => {
+      const d = new Date(ms);
+      return ymd(d) === ymd(tl.now || new Date()) ? hhmm(d) : `${ymd(d).slice(5)} ${hhmm(d)}`;
+    };
+    const span = `${when(r.start)}–${r.stale ? '?' : r.end === null ? 'now' : when(r.end)}`.padEnd(11);
+    lines.push(`${span}  ${r.stale ? '?' : fmt(r.ms)}  ${r.name}${r.stale ? ' (not ended)' : r.end === null ? ' (running)' : ''}${sessions && !r.gap ? ` · ${r.session}` : ''}`);
     for (const m of marksAfter(i)) lines.push(`  ${hhmm(m.at)} · ${m.text}`);
   });
   const total = tl.totals.reduce((a, [, ms]) => a + ms, 0);

@@ -27,8 +27,9 @@ function write(vault, data) {
   fs.writeFileSync(fileOf(vault), JSON.stringify(data, null, 2) + '\n');
 }
 
+// the cap runs from the last claim by the holder (`refreshed`), the display keeps the first (`since`)
 function endOf(c) {
-  const cap = new Date(c.since).getTime() + MAX_MS;
+  const cap = new Date(c.refreshed || c.since).getTime() + MAX_MS;
   return c.until ? Math.min(new Date(c.until).getTime(), cap) : cap;
 }
 const live = (c, now) => !!c && endOf(c) > now.getTime();
@@ -62,7 +63,7 @@ function claim(vault, names, holder, { now = new Date(), until = null, note = nu
     }
     const out = names.map((n) => {
       const prev = data[keyOf(n)];
-      data[keyOf(n)] = { name: prev ? prev.name : String(n).trim(), holder, since: prev ? prev.since : now.toISOString(), until: until ? until.toISOString() : null, ...(note || (prev && prev.note) ? { note: note || prev.note } : {}) };
+      data[keyOf(n)] = { name: prev ? prev.name : String(n).trim(), holder, since: prev ? prev.since : now.toISOString(), refreshed: now.toISOString(), until: until ? until.toISOString() : null, ...(note || (prev && prev.note) ? { note: note || prev.note } : {}) };
       return data[keyOf(n)];
     });
     write(vault, data);

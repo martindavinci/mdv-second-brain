@@ -14,7 +14,7 @@ const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
 
 const usage = require('./lib/usage');
 
-const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed']);
+const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed', 'all', 'force']);
 const GIT_MODES = ['per-workspace', 'single', 'none', 'host'];
 
 function parseArgs(argv) {
@@ -104,6 +104,12 @@ const rel = (ctx, f) => path.relative(ctx.vault, f).replace(/\\/g, '/');
 function requireArg(v, what) {
   if (v === undefined || v === true || v === '') throw new CliError(2, `missing ${what}`);
   return v;
+}
+
+// The cwd's project, whatever --project says.
+function cwdProjectRaw(env, ws) {
+  const raw = projectFor(env.cfg, ws, env.cwd);
+  return raw ? projectName(raw) : undefined;
 }
 
 function cwdProject(env, ws) {
@@ -664,7 +670,8 @@ function cmdRecap(env) {
       const r = require('./lib/repos').discover(env.cfg, ws, ctx.vault).find((x) => !x.reason && x.project.toLowerCase() === project.toLowerCase());
       repoDir = r ? r.dir : null;
     }
-    repoDir = repoDir || require('./lib/lessons').repoOf(env.cwd);
+    // the cwd's repo only for the cwd's own project (or in project mode): never another project's commits
+    if (!repoDir && (env.cfg.local || !str(flags.project) || project === cwdProjectRaw(env, ws))) repoDir = require('./lib/lessons').repoOf(env.cwd);
     const day = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? parseYmd(raw) : null;
     const refDay = !day && raw && repoDir ? recap.refDate(repoDir, raw) : null;
     if (!day && !refDay) throw new CliError(2, "bad --since: YYYY-MM-DD, or a tag or commit of the project's repo");

@@ -52,7 +52,8 @@ function touch(ctx, file, text) {
 
 function add(ctx, { to, text, project }) {
   const group = String(to || '').trim();
-  const q = oneLine(text);
+  // the line's own markers never appear inside the question, so it always reads back whole
+  const q = oneLine(text).replace(/ · (?=(?:project|answer|status): )/g, ' - ');
   if (!group || !q) throw new Error('empty-question');
   return lock.withLock(ctx.vault, () => {
     const day = ymd(ctx.now || new Date());
@@ -188,19 +189,30 @@ function exportFile(ctx, { to, dir }) {
 }
 
 // The items of a filled export: "1. <question>" and the text after it (an "Answer:" label dropped) up to the next one.
-function readFilled(text) {
+// A numbered line at the start of a line is a question, unless it comes after the current question's "Answer:" label
+// and is not one of the questions (an answer written as a list). Each item keeps the "## <project>" it is under.
+const LABEL = /^[-*]?\s*\**(answer|risposta)\**\s*:\s*/i;
+function readFilled(text, isQuestion = () => false) {
   const items = [];
   let cur = null;
+  let section = null;
   for (const raw of String(text).split(/\r?\n/)) {
     const line = raw.trim();
-    const item = /^\d+[.)]\s+(.*)$/.exec(line);
-    if (item) {
-      cur = { text: item[1].trim(), answer: [] };
+    const item = /^\d+[.)]\s+(.*)$/.exec(raw);
+    const heading = /^#{1,6}\s+(.*)$/.exec(raw);
+    if (item && (!cur || !cur.labelled || isQuestion(item[1]))) {
+      cur = { text: item[1].trim(), answer: [], section, labelled: false };
       items.push(cur);
-    } else if (/^#/.test(line)) cur = null;
-    else if (cur && line) cur.answer.push(line.replace(/^[-*]?\s*\**(answer|risposta)\**\s*:\s*/i, ''));
+    } else if (heading) {
+      cur = null;
+      section = heading[1].trim();
+    } else if (cur && line) {
+      if (LABEL.test(line)) cur.labelled = true;
+      const t = line.replace(LABEL, '');
+      if (t) cur.answer.push(t);
+    }
   }
-  return items.map((i) => ({ text: i.text, answer: oneLine(i.answer.join(' ')) }));
+  return items.map((i) => ({ text: i.text, section: i.section, answer: oneLine(i.answer.join(' ')) }));
 }
 
 // Answers from a filled export back into the questions note: non-empty ones close their question (answered).
@@ -209,8 +221,11 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
   if (!files.length) throw Object.assign(new Error('no-questions'), { to });
   const res = { answered: [], open: [], unmatched: [], already: [] };
   const run = () => {
-    for (const it of readFilled(text)) {
+    const known = new Set(files.flatMap((f) => parse(f).map((q) => norm(q.text))));
+    const general = new Set(Object.values(WORDS).map((w) => w.general.toLowerCase()));
+    for (const it of readFilled(text, (t) => known.has(norm(t)))) {
       const want = norm(it.text);
+      const section = it.section && !general.has(it.section.toLowerCase()) ? it.section.toLowerCase() : null;
       const hits = [];
       for (const file of files) {
         fs.readFileSync(file, 'utf8').split('\n').forEach((l, i) => {
@@ -218,7 +233,9 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
           if (p && norm(p.text) === want) hits.push({ file, i, q: p });
         });
       }
-      const hit = hits.find((h) => h.q.open) || hits[0];
+      // an open one under the same project heading first
+      const rank = (h) => (h.q.open ? 2 : 0) + ((h.q.project ? h.q.project.toLowerCase() : null) === section ? 1 : 0);
+      const hit = hits.sort((a, b) => rank(b) - rank(a))[0];
       if (!hit) res.unmatched.push(it.text);
       else if (!hit.q.open) res.already.push(hit.q.text);
       else if (!it.answer) res.open.push(hit.q.text);

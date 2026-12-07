@@ -1091,6 +1091,43 @@ function cmdResources(env, cmd, args) {
   }
 }
 
+// Steps of this session (build, upload, test run…), to see later where the time went.
+function cmdStep(env, sub, args) {
+  const steps = require('./lib/steps');
+  const { sid } = sessionOf(env.flags);
+  if (!sid) throw new CliError(2, `step ${sub} needs --session <id>`);
+  const { ctx } = workspaceCtx(env);
+  const now = env.now || new Date();
+  const session = require('./lib/daily').sid8(sid);
+  const ended = (s) => `ended: ${s.name} (${steps.fmt(new Date(s.end) - new Date(s.start))})`;
+  if (sub === 'start') {
+    const r = steps.start(ctx.vault, { session, name: requireArg(args.join(' ').trim(), 'step name'), now });
+    return out(env, r, [r.ended && ended(r.ended), `step started: ${r.started.name} (${steps.hhmm(now)})`].filter(Boolean).join('\n'));
+  }
+  const r = steps.end(ctx.vault, { session, now });
+  return out(env, { ended: r }, r ? ended(r) : 'no step running');
+}
+
+function cmdTimeline(env) {
+  const steps = require('./lib/steps');
+  const { ctx } = workspaceCtx(env);
+  const now = env.now || new Date();
+  let from;
+  try {
+    from = steps.parseSince(str(env.flags.since), now);
+  } catch {
+    throw new CliError(2, 'bad --since: YYYY-MM-DD, <n>m, <n>h or <n>d');
+  }
+  const { sid } = sessionOf(env.flags);
+  const all = !!env.flags.all || !sid;
+  const session = sid && require('./lib/daily').sid8(sid);
+  const entries = steps.read(ctx.vault).filter((s) => all || s.session === session);
+  const markers = all ? [] : steps.checkpointMarks(ctx.vault, session, from, now);
+  const tl = steps.timeline(entries, { from, now, markers, gaps: !all });
+  const title = `timeline since ${require('./lib/names').ymd(from)} ${steps.hhmm(from)} (${all ? 'all sessions' : 'this session'})`;
+  return out(env, { from: from.toISOString(), rows: tl.rows, totals: tl.totals }, steps.text(tl, { title, sessions: all }));
+}
+
 // Mutating commands run under the vault lock (another session may be writing the same files).
 function locked(env, fn) {
   let v = null;
@@ -1183,7 +1220,7 @@ const ERRORS = {
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|question|audit|claim|release|claims|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|question|audit|claim|release|claims|step|timeline|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1294,6 +1331,12 @@ async function main(argv, io = {}) {
         break;
       case 'attention':
         cmdAttention(env, sub, rest);
+        break;
+      case 'step':
+        cmdStep(env, sub, rest);
+        break;
+      case 'timeline':
+        cmdTimeline(env);
         break;
       case 'claim':
       case 'release':

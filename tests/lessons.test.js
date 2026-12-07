@@ -23,8 +23,8 @@ function setup() {
 }
 
 test('claudeProjectDir turns a folder into the name Claude Code gives its project folder', () => {
-  assert.equal(lessons.claudeProjectDir('C:\\Users\\me\\git\\_X\\my-app'), 'C--Users-me-git--X-my-app');
-  assert.equal(lessons.claudeProjectDir('/home/me/my.app'), '-home-me-my-app');
+  assert.equal(lessons.claudeProjectDir('D:\\work\\git\\_X\\my-app'), 'D--work-git--X-my-app');
+  assert.equal(lessons.claudeProjectDir('/srv/code/my.app'), '-srv-code-my-app');
 });
 
 test('destinations that exist, by kind; duplicates sharing most words', () => {

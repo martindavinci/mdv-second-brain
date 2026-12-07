@@ -64,13 +64,14 @@ function attentionLine(cache, { now = new Date(), project = null } = {}) {
   return `${head}${items.length} items${tail}`;
 }
 
-function projectBlock({ project, projectNoteExists, relatedHints, inProgress, staleHub, playbookLines, attentionLine: waiting }) {
+function projectBlock({ project, projectNoteExists, relatedHints, inProgress, staleHub, playbookLines, attentionLine: waiting, resourcesLine }) {
   const lines = [];
   if (project) lines.push(projectNoteExists ? `project: ${project} (hub 20_Projects/${project}.md)` : `project: ${project} — create 20_Projects/${project}.md (brain project add) when there is real content`);
   else lines.push('project: none (workspace level)');
   if (staleHub) lines.push(staleHub);
   for (const l of playbookLines || []) lines.push(l);
   if (waiting) lines.push(waiting);
+  if (resourcesLine) lines.push(resourcesLine);
   if (project && !projectNoteExists && relatedHints && relatedHints.length) {
     lines.push(`possibly related projects: ${relatedHints.join(', ')} — link them in the hub only if the work confirms it`);
   }

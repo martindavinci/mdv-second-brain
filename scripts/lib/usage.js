@@ -8,7 +8,7 @@ const GLOBAL_HELP = {
   session: '<id> the agent session (checkpoint, attach)',
   workspace: '<name> act on this workspace instead of the one of the cwd',
   config: '<file> another configuration file',
-  agent: '<id> who writes, for note claims (default main; give each parallel agent its own)',
+  agent: '<id> who writes, for note and resource claims (default main for notes, this session for resources; give each parallel agent its own)',
   help: 'this help (also -h); runs nothing',
 };
 
@@ -100,6 +100,9 @@ const FLAGS = {
   'note verify': { usage: 'brain note verify "<note>" "<line text>" --proof "<proof>" (appends " — verified <date>: <proof>")', flags: { proof: '<text> what shows it: a commit, a test, a file' } },
   'note claim': { usage: 'brain note claim "<note>" --agent <id> (other agents cannot write it through the CLI)', flags: { minutes: '<n> how long (default 120)' } },
   'note release': { usage: 'brain note release "<note>" --agent <id>', flags: {} },
+  claim: { usage: 'brain claim <resource> [<resource>…] (a shared resource: build machine, upload, test device; every session sees it)', flags: { until: '<done|HH:MM|<n>m|<n>h> how long (default done: until released, at most 24h)', note: '<text> what it is for' } },
+  release: { usage: 'brain release <resource> [<resource>…]', flags: { force: 'free a resource another session holds (only when the user says so)' } },
+  claims: { usage: 'brain claims (the resources and notes held now)', flags: {} },
   'note claims': { usage: 'brain note claims (the claims held now)', flags: {} },
 };
 

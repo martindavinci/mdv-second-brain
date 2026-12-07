@@ -862,6 +862,11 @@ function cmdCheckpoint(env) {
     state.markCliWrite(ctx.vault, sid);
     lines.push('checkpoint saved');
   }
+  const held = require('./lib/resources').mine(ctx.vault, holderOf(env), env.now || new Date());
+  if (held.length) {
+    const r = require('./lib/resources');
+    lines.push(`you hold: ${held.map((c) => `${c.name} (until ${c.until ? r.whenOf(c.until, env.now || new Date()) : 'done'})`).join(', ')} — brain release ${held.map((c) => c.name).join(' ')} when done`);
+  }
   if (ask) {
     value.question = require('./lib/attention').addQuestion(ctx.vault, { session: sid, text: ask, project: cwdProject(env, ws), now: env.now });
     lines.push(`question queued: ${value.question.id} — once the user answers: brain attention done ${value.question.id}`);
@@ -1023,6 +1028,47 @@ function cmdNote(env, sub, args) {
   }
 }
 
+// Who holds a resource: the --agent given, else this session, else main.
+function holderOf(env) {
+  const { sid } = sessionOf(env.flags);
+  return str(env.flags.agent) || (sid ? `session:${require('./lib/daily').sid8(sid)}` : 'main');
+}
+
+// Claims on shared resources (a build machine, an upload, a test device), seen by every session of the workspace.
+function cmdResources(env, cmd, args) {
+  const resources = require('./lib/resources');
+  const { ctx } = workspaceCtx(env);
+  const now = env.now || new Date();
+  const holder = holderOf(env);
+  const names = () => {
+    if (!args.length) throw new CliError(2, `missing resource name: brain ${cmd} <resource> [<resource>…]`);
+    return args;
+  };
+  switch (cmd) {
+    case 'claim': {
+      let until;
+      try {
+        until = resources.parseUntil(env.flags.until, now);
+      } catch {
+        throw new CliError(2, 'bad --until: done, HH:MM, <n>m or <n>h (at most 24h)');
+      }
+      const r = resources.claim(ctx.vault, names(), holder, { now, until, note: str(env.flags.note) || null });
+      return out(env, r, r.map((c) => `claimed ${c.name} for ${c.holder} until ${c.until ? resources.whenOf(c.until, now) : 'done'}`).join('\n'));
+    }
+    case 'release': {
+      const r = resources.release(ctx.vault, names(), holder, { now, force: !!env.flags.force });
+      return out(env, { released: r }, r.length ? `released ${r.join(', ')}` : 'nothing held under those names');
+    }
+    default: {
+      const all = resources.list(ctx.vault, now);
+      const notes = require('./lib/claims').list(ctx.vault, now);
+      const lines = all.map((c) => `- ${c.name} — ${c.holder} since ${resources.whenOf(c.since, now)}, until ${c.until ? resources.whenOf(c.until, now) : 'done'}${c.note ? `: ${c.note}` : ''}`);
+      if (notes.length) lines.push('notes:', ...notes.map((c) => `- ${c.file} — ${c.agent} until ${hhmmOf(c.until, now)}`));
+      return out(env, { resources: all, notes }, lines.join('\n') || 'no claims');
+    }
+  }
+}
+
 // Mutating commands run under the vault lock (another session may be writing the same files).
 function locked(env, fn) {
   let v = null;
@@ -1109,11 +1155,12 @@ const ERRORS = {
   'invalid-attention': (e) => new CliError(2, `invalid attention block for workspace ${e.ws}: ${e.detail}`),
   'unknown-item': (e) => new CliError(2, `no item ${e.id} in the queue: brain attention lists them`),
   'not-a-question': (e) => new CliError(2, `attention done is only for questions: a ${e.kind} item leaves the queue once it is solved; snooze it instead`),
+  'resource-claimed': (e) => new CliError(9, `${e.name} is held by ${e.holder} since ${hhmmOf(e.since)}${e.note ? ` (${e.note})` : ''} — wait, or ask that session or the user to release it`),
   'empty-question': () => new CliError(2, 'empty question'),
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|question|audit|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|note|question|audit|claim|release|claims|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1224,6 +1271,11 @@ async function main(argv, io = {}) {
         break;
       case 'attention':
         cmdAttention(env, sub, rest);
+        break;
+      case 'claim':
+      case 'release':
+      case 'claims':
+        cmdResources(env, cmd, args);
         break;
       case 'status':
       case undefined:

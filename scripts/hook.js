@@ -38,6 +38,10 @@ function sessionContext(env, ws, sid, cwd) {
     // today's daily, also for a session resumed days after it started
     s.dailyFile = daily.dailyPath(v, now);
     dailyFile = s.dailyFile;
+    // shared resources other sessions hold now; the prompt hook speaks again only when they change
+    const held = othersHeld(v, sid, now);
+    o.resourcesLine = held.line;
+    s.seenResources = held.sig;
     state.save(v, sid, s);
     const ctx = { vault: v, boardFile: path.join(v, boardPathFor(cfg, ws)), lang };
     const items = tasks.listItems(ctx, { status: 'in-progress' }).sort((a, b) => (b.project === o.project) - (a.project === o.project));
@@ -80,6 +84,14 @@ function sessionContext(env, ws, sid, cwd) {
   // Codex runs none of Claude Code's plugins or settings hooks
   if (env.host !== 'codex') o.others = require('./lib/neighbours').find({ home: env.home, cwd });
   return buildSessionContext(o);
+}
+
+// The resources held by other holders: one line (or null) and a signature to notice a change.
+function othersHeld(vault, sid, now) {
+  const resources = require('./lib/resources');
+  const holder = `session:${require('./lib/daily').sid8(sid)}`;
+  const others = resources.others(vault, holder, now);
+  return { line: resources.othersLine(vault, holder, now), sig: others.map((c) => [c.name, c.holder, c.since].join('|')).join(';') };
 }
 
 function capturing(cfg, abs) {
@@ -180,9 +192,15 @@ function handle(event, input, env) {
   const vault = require('./lib/vault');
 
   if (event === 'prompt') {
+    let heldLine = null;
     if (vault.languageFor(cfg, active.name)) {
       vault.ensureVault(cfg, active.name, { cfgFile: env.cfgFile });
-      state.update(active.vault, sid, active.name, now, (s) => (s.turnStartedAt = now.toISOString()));
+      const held = othersHeld(active.vault, sid, now);
+      state.update(active.vault, sid, active.name, now, (s) => {
+        s.turnStartedAt = now.toISOString();
+        if (held.sig !== (s.seenResources || '')) heldLine = held.line || 'held by others: none now';
+        s.seenResources = held.sig;
+      });
     }
     // the turn starts in every workspace this session touched (Stop itself reminds once per batch of writes, see shouldBlock)
     const { vaultPathFor } = require('./lib/config');
@@ -197,7 +215,7 @@ function handle(event, input, env) {
       state.writeIndex(stateDir, sid, { ...state.readIndex(stateDir, sid), contextSent: true });
       return json('UserPromptSubmit', text);
     }
-    return '';
+    return heldLine ? json('UserPromptSubmit', heldLine) : '';
   }
 
   if (event === 'post-tool') {

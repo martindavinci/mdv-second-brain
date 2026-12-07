@@ -311,3 +311,21 @@ test('session-start without other vault tooling, or with broken files, adds noth
   assert.match(text, /\[second-brain\]/);
   assert.doesNotMatch(text, /other vault tooling/);
 });
+
+test('resources held by other sessions: in the context at start, and once at the next prompt after they change', () => {
+  const e = env();
+  const resources = require('../scripts/lib/resources');
+  const cwd = join(e.t, 'alpha-code', 'repo');
+  resources.claim(e.alphaVault, ['vm'], 'session:other-ss', { now: e.at(0), note: 'deploy' });
+  resources.claim(e.alphaVault, ['mine'], 'session:sess-000', { now: e.at(0) });
+  const c = ctxOf(e.call('session-start', { cwd, source: 'startup' }, 1));
+  assert.match(c, /held by others: vm \(session:other-ss since 10:00, until done: deploy\) — do not use these; wait, or ask/);
+  assert.doesNotMatch(c, /mine/);
+  assert.equal(e.call('prompt', { cwd, prompt: 'go' }, 2), '');
+  resources.claim(e.alphaVault, ['slot1'], 'session:third-ss', { now: e.at(3) });
+  assert.match(ctxOf(e.call('prompt', { cwd, prompt: 'go' }, 4)), /held by others: slot1 .*; vm /);
+  assert.equal(e.call('prompt', { cwd, prompt: 'go' }, 5), '');
+  resources.release(e.alphaVault, ['vm', 'slot1'], 'x', { now: e.at(6), force: true });
+  assert.match(ctxOf(e.call('prompt', { cwd, prompt: 'go' }, 7)), /^held by others: none now$/);
+  assert.equal(e.call('prompt', { cwd, prompt: 'go' }, 8), '');
+});

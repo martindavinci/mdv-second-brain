@@ -133,4 +133,4 @@ function text(lesson, dup, dest) {
   return lines.join('\n');
 }
 
-module.exports = { claudeProjectDir, destinations, duplicates, text, repoOf };
+module.exports = { claudeProjectDir, destinations, duplicates, text, repoOf, vaultNotes };

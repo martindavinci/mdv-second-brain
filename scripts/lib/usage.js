@@ -78,7 +78,7 @@ const FLAGS = {
   plugins: { usage: 'brain plugins [<id> …]', flags: { 'dry-run': 'print what would be installed' } },
   check: { usage: 'brain check [<project>]', flags: { project: '<project>' } },
   health: { usage: 'brain health', flags: { fix: 'fix what can be fixed safely', days: '<n> in progress untouched for n days' } },
-  recap: { usage: 'brain recap', flags: { day: 'one day', week: 'one week', month: 'one month', date: '<YYYY-MM-DD> the period around this date', project: '<project> only this project (its closed and open work, no sessions)', 'max-chars': SHOW['max-chars'] } },
+  recap: { usage: 'brain recap', flags: { day: 'one day', week: 'one week', month: 'one month', date: '<YYYY-MM-DD> the period around this date', project: '<project> only this project (its closed and open work, no sessions)', since: '<YYYY-MM-DD|tag|sha> from then to today, with the commits of the project repo and the notes changed', audience: '<who> a line on how to write it for them (players, a client, another team)', 'max-chars': SHOW['max-chars'] } },
   adopt: { usage: 'brain adopt <vault dir> --as <workspace>', flags: { as: '<workspace>', apply: 'do it (default: dry run)', language: '<code>' } },
   index: { usage: 'brain index', flags: {} },
   commit: { usage: 'brain commit -m "<message>"', flags: { m: '<message>', message: '<message>' } },

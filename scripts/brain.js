@@ -645,7 +645,7 @@ function cmdHealth(env) {
 // A day (default), week or month: the items closed in it and each session's state, from the dailies.
 function cmdRecap(env) {
   const recap = require('./lib/recap');
-  const { ctx } = workspaceCtx(env);
+  const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
   const period = flags.month ? 'month' : flags.week ? 'week' : 'day';
   let date = new Date();
@@ -653,7 +653,26 @@ function cmdRecap(env) {
     date = parseYmd(str(flags.date));
     if (!date) throw new CliError(2, 'bad --date: use YYYY-MM-DD');
   }
-  const r = recap.build(ctx, { period, date, project: str(flags.project) });
+  // --since <YYYY-MM-DD|tag|sha>: from then to today, with the project repo's commits and the notes changed
+  let since;
+  let project = str(flags.project);
+  if (flags.since !== undefined) {
+    const raw = str(flags.since);
+    project = cwdProject(env, ws);
+    let repoDir = null;
+    if (!env.cfg.local && project) {
+      const r = require('./lib/repos').discover(env.cfg, ws, ctx.vault).find((x) => !x.reason && x.project.toLowerCase() === project.toLowerCase());
+      repoDir = r ? r.dir : null;
+    }
+    repoDir = repoDir || require('./lib/lessons').repoOf(env.cwd);
+    const day = raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? parseYmd(raw) : null;
+    const refDay = !day && raw && repoDir ? recap.refDate(repoDir, raw) : null;
+    if (!day && !refDay) throw new CliError(2, "bad --since: YYYY-MM-DD, or a tag or commit of the project's repo");
+    const from = day || refDay;
+    since = { from, label: raw, commits: repoDir ? recap.commitsSince(repoDir, day ? { from } : { ref: raw }) : null };
+    date = env.now || new Date();
+  }
+  const r = recap.build(ctx, { period, date, project, since, audience: str(flags.audience) });
   const max = Number(str(flags['max-chars']) || 6000);
   return out(env, r, recap.text(r, max > 0 ? max : 6000));
 }

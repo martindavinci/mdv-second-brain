@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0 — 2026-12-14
+
+- **The board for people without the vault**: `brain board html [--project <p>|--all] [--out <file>]` writes the board as one static page (search, tag filter, done cards by date and cut to the latest, "new" and "no news for a while" marks). Left out: the `Discarded` and Kanban archive columns, cards tagged `#internal` (on the card, under it or on its note), `Distil <note>` cards, lines under a card, note names behind an alias, `#area/…` and `#status/…` tags; only the cwd's project unless `--all`. A card that looks like it holds a secret stops it (exit 5). The CLI uploads nothing: the agent publishes the file with its own tool, and `brain board published --slug <s> --version <v>` keeps where, in `.brain/`, so that a later session updates the same page (`--forget` when it is gone).
+- **`brain board lint`**: the cards of the page that hold a commit hash, a path, an email, a word of your list or a placeholder, miss the title for others or the date, or are checked in the wrong column. It never fails.
+- **`brain board setup`**: from then on the cards the CLI adds or moves are written for others too, `[[note|title]] @{YYYY-MM-DD}`, the date following the lane, also when the card is dragged in Obsidian. Settings: title, language, colour, columns and tags left out, words for lint. Without it boards stay as they were.
+- When what others see changed since the last publication, `brain commit`, the Stop reminder and the session context say it in one line. The procedure for the agent is in `board.md`, next to the skill.
+- **Sessions of several days**: the first section of a new day carries Status, Next and Open from the session's previous one instead of starting from "just started"; the previous section is found also once its daily was archived. The Stop reminder names the daily of now, also right after midnight.
+- A card typed in Obsidian with a date or tags at its end (`New shop @{2026-12-14} #fix`) keeps them on the card: they no longer end up in the note's name and title. A date kept as a link (`@[[2026-12-14]]`) or an embed is no longer taken for the card's note.
+
 ## 0.12.0 — 2026-12-07
 
 - **Claims on shared resources**: `brain claim <resource> [--until done|HH:MM|<n>m|<n>h] [--note "<why>"]`, `brain release <resource> [--force]`, `brain claims` (resources and notes). One holder at a time — `--agent`, else the session — for a build machine, an upload or a test device, kept in `.brain/resources.json` (never in git). Every session of the workspace sees the claims of the others in its context at start and in one line at the next prompt after they change; claiming one held by another fails with exit 9 and says who holds it since when and why. `until done` ends at release or 24 hours after the holder last claimed it; `checkpoint` reminds the holder of what it holds; `--force` frees another session's claim.

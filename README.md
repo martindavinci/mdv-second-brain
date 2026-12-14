@@ -97,6 +97,7 @@ A folder full of repos? `/brain bootstrap` gives each git repo directly under th
       "language": "<language code>",
       "board": "00_Inbox/Plan.md",
       "attention": { "outputs": [{ "type": "feed", "dir": "<folder a reader app watches>" }], "remoteTtlHours": 6 },
+      "publicBoard": { "title": "<page title>", "skipTags": ["internal"], "lintWords": ["<word that never goes out>"] },
       "git": {
         "mode": "per-workspace",
         "identity": { "name": "<commit name>", "email": "<commit email>" },
@@ -114,6 +115,7 @@ A folder full of repos? `/brain bootstrap` gives each git repo directly under th
 - `language: auto`: the vault language is fixed from your chat language at activation.
 - `paths`: one workspace can span several folders, also on different drives (`brain workspace map <dir> <ws>`); each project is the first subfolder of the mapped folder it sits in, when that subfolder is a repo (`.git`, `.svn`, `.hg`), holds repos, or already has a hub or a folder with notes in `20_Projects/`; a folder with `.obsidian` at its root is a vault, never a project unless it has a hub; any other subfolder (the `src/` or `trunk/` of a workspace that is one repo) is the workspace root, and `task add` says so. A configuration kept in a folder (`--config-here`) is only found from inside that folder, so a workspace spanning folders belongs in the global configuration.
 - `attention`: optional. `outputs` lists folders where the attention queue is exported as `brain-<workspace>.json` (format in [`docs/feed-format.md`](docs/feed-format.md)); the folder must exist. `remoteTtlHours`: how often, at most, GitHub and the remotes are asked (default 6).
+- `publicBoard`: optional, written by `brain board setup`; while it is there, cards are written for others too (see [The board for others](#the-board-for-others)). Keys: `title`, `lang`, `accent`, `doneMax` (12), `staleDays` (14), `skipColumns` (`Discarded`, `Archive`), `skipTags` (`internal`), `lintWords`.
 - Only the values that differ from the defaults are saved, so new defaults reach you on update.
 
 ## Vault
@@ -139,6 +141,18 @@ secrets.local.md  *.local.md  .brain/          never committed
 ```
 
 The board has four lanes — ToDo, In Progress, Completed, Discarded — and the board wins: drag a card in Obsidian and the note's status follows. Notes are never deleted; deleting moves them to `90_Archive/`. `AGENTS.md`, `WORKFLOW.md` and `TOOLS.md` are generated once and then belong to you: Claude reads them and follows them.
+
+## The board for others
+
+People without the vault can read the board as a web page. `brain board html` writes it: one static file, nothing loaded from elsewhere, with search, a tag filter, the done column by date and cut to the latest 12, and a "new" mark on the cards changed since the last publication. The CLI never uploads anything: in Claude Code the agent publishes the file as a private artifact and, from then on, updates that same page; you decide who can open it. Anywhere else the file is yours to host or send.
+
+Once `brain board setup` ran, the cards the CLI adds or moves are written for those readers:
+
+```
+- [ ] [[<note>|<title for others>]] — <one line of status> @{YYYY-MM-DD} #tag
+```
+
+The detail stays in the note. The date is the last change of lane. Never on the page: the columns and tags you leave out (`Discarded` and the Kanban archive, `#internal`), lines under a card, `Distil <note>` cards, the name of a note behind its alias, `#area/…` and `#status/…` tags. `#waiting/…`, `#blocked`, `#needs/…`, `#fix` and `#prio/…` have a colour each, or the one you gave them in the board's "Tag colors" in Obsidian. `brain board lint` lists the cards that still hold a commit hash, a path, an email, a word of yours, or miss the title or the date; a card that looks like it holds a password or a key stops the page from being written. When what others see has changed since the last publication, `brain commit`, the Stop reminder and the session context say so in one line.
 
 ## Playbooks
 
@@ -185,6 +199,8 @@ After each turn the Stop hook starts `brain attention --refresh` in the backgrou
 | `brain audit [--project] [--days] [--max]` | status notes with ❌ 🟡 ❓ or open TODOs, oldest first, with the commits that name them since and the merged branches they mention |
 | `brain question add "<text>" --to <group>` · `list [--all]` · `export --to <group> [--out <file\|folder/>]` · `import <file> --to <group> [--dry-run]` · `done "<text>" --to <group> [--answer] [--status]` | questions for another team or person, one note per group in `10_Notes/`; `export` prints the open ones as markdown to send, without vault links, each with an `Answer:` line, and a folder gets a new dated file each time; `import` reads a filled export back (answered, still open, not matched); `done --status answered\|superseded\|changes-released` closes a question or changes the status of a closed one |
 | `brain feature add "<Name>"` · `brain project add <p>` · `brain postmortem add "<title>"` | create notes from the templates |
+| `brain board setup [--title] [--lang] [--accent] [--done-max] [--stale-days] [--skip-column]… [--skip-tag]… [--lint-word]… [--off]` | cards written for people without the vault, and what never goes out |
+| `brain board html [--project <p>\|--all] [--title] [--out <file>]` · `lint` · `published --slug <s> --version <v>` · `published --forget` | the board as one static page; what to fix before publishing it; where it was published, so that a later session updates the same page |
 | `brain idea add` · `list` · `promote <id> --to "<Name>"` · `discard <id>` | ideas |
 | `brain context` · `brain show "<Name>" [--section <heading>] [--max-chars]` · `brain search "<text>"` | bounded reads |
 | `brain project list` · `split <p>` · `merge <p>` | give a project its own board and indexes, or fold it back |
@@ -209,6 +225,7 @@ After each turn the Stop hook starts `brain attention --refresh` in the backgrou
 - Nothing personal ships with the plugin: no paths, names or identities. Your configuration lives in `~/.config/mdv-second-brain/`.
 - Secrets go only in `secrets.local.md`; other `*.local.md` files hold private prose. Both are gitignored, and every commit is scanned for keys and passwords first.
 - The plugin never pushes.
+- The public board page is only written to disk (`.brain/` in the vault, never in git, unless you give `--out`); publishing it is an explicit step of the agent or yours.
 - The attention queue reads your repos with git and, at most every `remoteTtlHours`, asks your remotes for their tags (`git ls-remote`) and GitHub for draft releases and CI runs (`gh`, with your login). It sends nothing about the vault, and its cache and feed stay on your machine.
 - At session start in Claude Code it reads `~/.claude/settings.json`, the project's `.claude/settings*.json` and the `hooks/hooks.json` of installed plugins, only to notice other vault tooling (Obsidian, vault or second-brain hooks) that also injects a manual; it then tells the model that the vault's own rules govern. It changes nothing there and sends nothing anywhere.
 

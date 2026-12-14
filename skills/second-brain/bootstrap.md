@@ -1,6 +1,6 @@
 # Bootstrap: the workspace's repos as projects
 
-Follow this when the user asks to bootstrap the workspace (`/brain bootstrap`, `$second-brain bootstrap`, "importa le repo", "crea gli hub delle repo") or `brain status` shows a `repos:` line. It is safe to re-run whenever repos are added or renamed. Commands are written `brain …`: use the CLI line from the skill.
+Follow this when the user asks to bootstrap the workspace (`/brain bootstrap`, `$second-brain bootstrap`, "importa le repo", "crea gli hub delle repo"). A `repos:` line in `brain status` is a hint to offer it, not a request. It is safe to re-run whenever repos are added or renamed. Commands are written `brain …`: use the CLI line from the skill.
 
 1. `brain --json bootstrap --dry-run`. Tell the user in a few lines: new repos, existing hubs, excluded folders with the reason, names taken by other notes, rename proposals, hubs whose repo folder is gone.
 2. Renames (`renames`): ask the user once, for all of them together; for each one confirmed run `brain project rename "<from>" "<to>"`. Never rename on your own. Hubs without their folder (`orphans`): report them; nothing is deleted.

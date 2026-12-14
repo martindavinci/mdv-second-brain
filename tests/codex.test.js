@@ -219,8 +219,17 @@ test('the bootstrap procedure ships with both skills and the skill points to it'
   assert.match(read('commands/brain.md'), /bootstrap/);
 });
 
+test('the public board procedure ships with both skills and the skill points to it', () => {
+  assert.equal(read('codex/skills/second-brain/board.md'), read('skills/second-brain/board.md'));
+  for (const f of ['skills/second-brain/SKILL.md', 'codex/skills/second-brain/SKILL.md']) assert.match(frontmatter.parse(read(f)).body, /`board\.md`/, f);
+});
+
 test('the shared skill text names the Codex invocations and question tool too', () => {
   const body = frontmatter.parse(read('codex/skills/second-brain/SKILL.md')).body;
-  for (const s of ['$second-brain init', '$second-brain init --quick', '$second-brain distill', 'request_user_input']) assert.ok(body.includes(s), s);
+  for (const s of ['$second-brain init', '$second-brain distill']) assert.ok(body.includes(s), s);
+  const activation = read('codex/skills/second-brain/activation.md');
+  assert.equal(activation, read('skills/second-brain/activation.md'));
+  assert.match(body, /`activation\.md`/);
+  for (const s of ['$second-brain init', '$second-brain init --quick', 'request_user_input', 'AskUserQuestion', 'brain detach']) assert.ok(activation.includes(s), s);
   assert.match(body, /subagent/i);
 });

@@ -6,7 +6,7 @@ argument-hint: "[init [--quick] | attach <ws> | detach | bootstrap | plugins [<i
 Use the second-brain skill for this request. Arguments: $ARGUMENTS
 
 - No arguments → run `brain status` and report it in one or two lines.
-- `init` alone → the skill's guided activation (one round of questions). `init --quick` → quick activation, no questions.
+- `init` alone → the skill's guided activation (`activation.md` next to SKILL.md, one round of questions). `init --quick` → quick activation, no questions.
 - `health` → `brain health`; show the findings, run `--fix` only when the user agrees.
 - `bootstrap` → the skill's bootstrap procedure (`bootstrap.md` next to SKILL.md): dry run, renames only after the user confirms, hubs, prose, relations, commit.
 - `plugins [<id>…]` → `brain plugins [<id>…]`: Dataview, Kanban and Homepage by default; pass on the line about trusting the plugins that it prints.

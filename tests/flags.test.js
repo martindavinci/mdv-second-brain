@@ -18,8 +18,8 @@ test('every flag the CLI reads is declared', () => {
 });
 
 test('every documented invocation passes the flag check', () => {
-  const docs = ['skills/second-brain/SKILL.md', 'codex/skills/second-brain/SKILL.md', 'skills/second-brain/bootstrap.md', 'commands/brain.md', 'README.md'];
-  const groups = new Set(['task', 'issue', 'feature', 'idea', 'project', 'workspace', 'secret', 'attention', 'postmortem']);
+  const docs = ['skills/second-brain/SKILL.md', 'codex/skills/second-brain/SKILL.md', 'skills/second-brain/bootstrap.md', 'skills/second-brain/board.md', 'skills/second-brain/activation.md', 'commands/brain.md', 'README.md'];
+  const groups = new Set(['task', 'issue', 'feature', 'idea', 'project', 'workspace', 'secret', 'attention', 'postmortem', 'board']);
   let seen = 0;
   for (const f of docs) {
     for (const m of read(f).matchAll(/`brain ([^`]*)`/g)) {

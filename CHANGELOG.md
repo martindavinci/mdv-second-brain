@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Other places for the board**: `places.md`, next to the skill, gives the agent starting points for publishing the filtered cards where the team already is (a Discord, Telegram or Slack message edited in place, Trello, Google Sheets, Google Apps Script, a Cloudflare Worker, a host of yours) and the rules that hold for all of them: only what is on the page, keys from the environment, one address per place. Ideas, not commands: the plugin has no code for them.
+
 ## 0.13.0 — 2026-12-14
 
 - **The board for people without the vault**: `brain board html [--out <file|folder>]` writes the board as one static page (search, tag filter, done cards by date and cut to the latest, "new" and "no news for a while" marks), for the cwd's project, `--project <p>` or, only when asked, `--all` of them. Never on it: cards tagged `#internal` (on the card, under it or anywhere on its note), the Kanban archive, the columns and tags you leave out (`Discarded` by default), `Distil <note>` cards, lines under a card, note names behind an alias, `#area/…` and `#status/…` tags. A card that looks like it holds a secret stops it (exit 5).

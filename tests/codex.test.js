@@ -224,6 +224,17 @@ test('the public board procedure ships with both skills and the skill points to 
   for (const f of ['skills/second-brain/SKILL.md', 'codex/skills/second-brain/SKILL.md']) assert.match(frontmatter.parse(read(f)).body, /`board\.md`/, f);
 });
 
+test('the other places for the board ship with both skills, named by the board procedure', () => {
+  const places = read('skills/second-brain/places.md');
+  assert.equal(read('codex/skills/second-brain/places.md'), places);
+  assert.match(read('skills/second-brain/board.md'), /`places\.md`/);
+  for (const s of ['Trello', 'Discord', 'Telegram', 'Slack', 'Google Sheets', 'Apps Script', 'Cloudflare', '--target', 'environment variable']) assert.ok(places.includes(s), s);
+  // the fields it tells the agent to read are the ones the page has
+  const html = require('../scripts/lib/publicpage').render({ title: 't', lang: 'en', accent: '#000000', updated: '2026-06-01', doneMax: 1, staleDays: 1, colors: {}, lanes: [] });
+  assert.match(html, /<script type="application\/json" id="data">/);
+  assert.match(places, /<script type="application\/json" id="data">/);
+});
+
 test('the shared skill text names the Codex invocations and question tool too', () => {
   const body = frontmatter.parse(read('codex/skills/second-brain/SKILL.md')).body;
   for (const s of ['$second-brain init', '$second-brain distill']) assert.ok(body.includes(s), s);

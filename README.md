@@ -144,7 +144,7 @@ The board has four lanes — ToDo, In Progress, Completed, Discarded — and the
 
 ## The board for others
 
-People without the vault can read the board as a web page. `brain board html` writes it: one static file, nothing loaded from elsewhere, with search, a tag filter, the done column by date and cut to the latest 12, and a "new" mark on the cards changed since the last publication. The CLI never uploads anything: the agent publishes the file with its host's own tool (an artifact in Claude Code, a ChatGPT site in Codex when it has that tool) and, from then on, updates that same page; you decide who can open it. Anywhere else the file is yours to host or send. The page holds the cards of one project, the folder's or `--project`; `--all` puts every project together.
+People without the vault can read the board as a web page. `brain board html` writes it: one static file, nothing loaded from elsewhere, with search, a tag filter, the done column by date and cut to the latest 12, and a "new" mark on the cards changed since the last publication. The CLI never uploads anything: the agent publishes the file with its host's own tool (an artifact in Claude Code, a ChatGPT site in Codex when it has that tool) and, from then on, updates that same page; you decide who can open it. Anywhere else the file is yours to host or send; for Trello, a chat message, Google Sheets or a host of yours the plugin has no code, only notes for the agent ([`places.md`](skills/second-brain/places.md)). The page holds the cards of one project, the folder's or `--project`; `--all` puts every project together.
 
 Once `brain board setup` ran, the cards the CLI adds or moves are written for those readers:
 

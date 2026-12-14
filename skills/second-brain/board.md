@@ -22,6 +22,7 @@ Every command below takes the scope: none for the cwd's project, `--project <p>`
    - Claude Code with an artifact tool, target `artifact`: create it, or republish on `slug` with `version` as the base version. On a version conflict read the live version and retry once.
    - Codex with ChatGPT Sites tools in its tool list, target `site`: create the site, or save and deploy a new version of the one in `slug`.
    - No such tool: give the user the file's path and say it is ready to host or send. Never upload it to a service the user did not name.
+   - The user wants it somewhere else (Trello, Discord, Telegram, Slack, Google, a host of theirs), or the team cannot open the page: `places.md` next to this file.
 4. `brain board published --slug <slug> --version <new version>`; for a site `--target site --slug <site id> --url <url>`. Skip it and the next session makes a second page.
 
 The page was deleted → `brain board published --forget --target <target>`, then publish as the first time.

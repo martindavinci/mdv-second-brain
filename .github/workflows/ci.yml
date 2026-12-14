@@ -17,6 +17,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [18, 24]
+        # macOS runners are scarce: one job there, the paths are what it checks; Node 18 runs on the other two
+        exclude:
+          - os: macos-latest
+            node: 18
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

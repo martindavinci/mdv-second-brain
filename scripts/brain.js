@@ -91,7 +91,7 @@ function workspaceCtx(env) {
   const v = config.vaultPathFor(cfg, name);
   return {
     name,
-    ctx: { ws: name, vault: v, boardFile: path.join(v, config.boardPathFor(cfg, name)), lang: vault.languageFor(cfg, name) || 'en', sid: sessionOf(flags).sid, budgets: cfg.budgets, agent: str(flags.agent), publicCards: !!cfg.workspaces[name].publicBoard },
+    ctx: { ws: name, vault: v, boardFile: path.join(v, config.boardPathFor(cfg, name)), lang: vault.languageFor(cfg, name) || 'en', sid: sessionOf(flags).sid, budgets: cfg.budgets, agent: str(flags.agent), publicCards: !!cfg.workspaces[name].publicBoard && !cfg.workspaces[name].publicBoard.off },
   };
 }
 
@@ -522,12 +522,17 @@ function cmdBoard(env, sub) {
   const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
   const now = env.now || new Date();
+  // `--out --all` would take the next flag as a file name
+  for (const [k, v] of Object.entries(flags)) if ([].concat(v).some((x) => typeof x === 'string' && /^--[a-z]/.test(x))) throw new CliError(2, `missing --${k} value`);
   if (sub === 'setup') return boardSetup(env, ws, pub);
   if (flags.all && str(flags.project)) throw new CliError(2, 'use --project <p> or --all, not both');
+  if ('project' in flags) requireArg(str(flags.project), '--project <p>');
   const project = flags.all ? null : cwdProject(env, ws) || null;
+  if (!project && !flags.all && !env.cfg.local) throw new CliError(2, 'this folder is no project: say --project <p>, or --all for the cards of every project');
   const s = pub.settings(env.cfg, ws);
   if (project && sub !== 'published') knownProject(ctx, project);
   const scope = project ? `project ${project}` : 'every project';
+  const flag = pub.scopeFlag(project);
   const fix = (list) => [`${pub.toFix(list.length)} before publishing (${scope}):`, ...list.map((c) => `- ${c.card} (${c.column}) — ${c.problems.map((p) => `${p.rule}: ${p.detail}`).join('; ')}`)];
   switch (sub) {
     case 'html': {
@@ -537,7 +542,9 @@ function cmdBoard(env, sub) {
       const lines = [
         `page written (${scope}): ${r.file}`,
         `${counts || 'no columns'}${r.hidden ? `; ${plural(r.hidden, 'card')} left out` : ''}`,
-        r.slug ? `publish it on artifact ${r.slug}, base version ${r.version}; then brain board published --slug ${r.slug} --version <new version>` : 'not published yet: after publishing, brain board published --slug <slug> --version <version>',
+        ...(r.published.length
+          ? r.published.map((p) => `publish it on ${p.target} ${p.slug}${p.version ? `, base version ${p.version}` : ''}${p.url ? ` (${p.url})` : ''}; then brain board published ${flag}${p.target === 'artifact' ? '' : ` --target ${p.target}`} --slug ${p.slug}${p.version ? ' --version <new version>' : ''}`)
+          : [`not published yet: after publishing, brain board published ${flag} --slug <slug> --version <version>`]),
         ...(r.lint.length ? fix(r.lint) : []),
       ];
       return out(env, r, lines.join('\n'));
@@ -548,12 +555,14 @@ function cmdBoard(env, sub) {
     }
     case 'published': {
       if (flags.forget) {
-        const had = pub.forget(ctx.vault, project);
-        return out(env, { forgotten: had }, had ? `forgotten: the next publish makes a new page (${scope})` : `nothing published (${scope})`);
+        const had = pub.forget(ctx.vault, project, str(flags.target));
+        return out(env, { forgotten: had }, had.length ? `forgotten: the next publish makes a new page (${scope})` : `nothing published (${scope})`);
       }
       const slug = requireArg(str(flags.slug), '--slug <slug>');
-      const r = pub.markPublished(ctx.vault, project, { slug, version: requireArg(str(flags.version), '--version <version>'), now });
-      return out(env, { slug: r.slug, version: r.version, at: r.at }, `published: ${r.slug} version ${r.version} (${scope})`);
+      const target = str(flags.target) || 'artifact';
+      const version = target === 'artifact' ? requireArg(str(flags.version), '--version <version>') : str(flags.version);
+      const r = pub.markPublished(ctx.vault, project, { target, slug, version, url: str(flags.url), now });
+      return out(env, r, `published on ${r.target}: ${r.slug}${r.version ? ` version ${r.version}` : ''} (${scope})`);
     }
     default:
       throw new CliError(2, `unknown board command: ${sub || '(none)'}`);
@@ -571,11 +580,12 @@ function boardSetup(env, ws, pub) {
   const { cfg, flags } = env;
   const w = cfg.workspaces[ws];
   if (flags.off) {
-    delete w.publicBoard;
+    // the lists of what must not go out stay: a page made by hand later still leaves it out
+    w.publicBoard = { ...(w.publicBoard || {}), off: true };
     config.saveConfig(cfg, env.cfgFile);
-    return out(env, { on: false }, 'public board off: new cards are plain again');
+    return out(env, { on: false }, 'public board off: new cards are plain again, no reminders; what never goes out is kept');
   }
-  const next = { ...(w.publicBoard || {}) };
+  const { off, ...next } = w.publicBoard || {};
   for (const [flag, key] of [['title', 'title'], ['lang', 'lang'], ['accent', 'accent']]) if (flag in flags) next[key] = requireArg(str(flags[flag]), `--${flag} value`);
   for (const [flag, key] of [['done-max', 'doneMax'], ['stale-days', 'staleDays']]) if (flag in flags) next[key] = Number(requireArg(str(flags[flag]), `--${flag} value`));
   for (const [flag, key] of [['skip-column', 'skipColumns'], ['skip-tag', 'skipTags'], ['lint-word', 'lintWords']]) {
@@ -1125,6 +1135,10 @@ function cmdNote(env, sub, args) {
       const r = notes.append(ctx, name(), { section, text });
       return out(env, r, `appended to ${path.basename(r.file, '.md')}#${section}${r.created ? ' (new section)' : ''}`);
     }
+    case 'status': {
+      const r = notes.setStatus(ctx, name(), requireArg(args.slice(1).join(' '), 'state text'));
+      return out(env, r, `state of ${path.basename(r.file, '.md')} replaced`);
+    }
     case 'tick': {
       const r = notes.tick(ctx, name(), requireArg(args.slice(1).join(' '), 'checkbox text'), { section: str(flags.section) });
       return out(env, r, `ticked: ${r.line.trim()}`);
@@ -1331,6 +1345,8 @@ const ERRORS = {
   'bad-community-plugins': () => new CliError(2, 'cannot read .obsidian/community-plugins.json of the vault (not a JSON list): fix or remove it, nothing was changed'),
   'invalid-public-board': (e) => new CliError(2, `invalid public board settings for workspace ${e.ws}: ${e.detail} (brain board setup)`),
   'public-secret': (e) => new CliError(5, `nothing written, these cards look like they hold a secret: ${e.cards.join('; ')} — take it out, or tag the card #internal`),
+  'public-page-taken': (e) => new CliError(2, `${e.slug} holds the page of ${e.project || 'every project'}: one address, one page (use the right --project or --all, or publish a new page)`),
+  'bad-state': (e) => new CliError(2, `state not changed: ${e.why}`),
   'no-public-page': () => new CliError(2, 'no page made yet for this project: brain board html first (same --project or --all)'),
   'invalid-config': () => new CliError(2, `invalid config file: ${config.configPath()}`),
   'invalid-attention': (e) => new CliError(2, `invalid attention block for workspace ${e.ws}: ${e.detail}`),

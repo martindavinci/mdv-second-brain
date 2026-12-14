@@ -78,13 +78,13 @@ const FLAGS = {
     flags: {
       title: '<text> the page\'s title', lang: '<code> the language of the page\'s own words (default: the vault\'s; en and it exist)', accent: '<#rrggbb> the page\'s colour',
       'done-max': '<n> done cards shown before "Show all" (default 12)', 'stale-days': '<n> in progress without news for n days (default 14)',
-      'skip-column': '<column> never published (repeatable; replaces the list: Discarded, Archive)', 'skip-tag': '<tag> cards with it are never published (repeatable; replaces the list: internal)',
-      'lint-word': '<word> a word lint reports (repeatable; replaces the list; none empties a list)', off: 'back to plain cards, settings dropped',
+      'skip-column': '<column> never published (repeatable; replaces the list: Discarded; none empties it; the Kanban archive never is)', 'skip-tag': '<tag> cards with it are never published (repeatable; replaces the list; internal always is in it)',
+      'lint-word': '<word> a word lint reports (repeatable; replaces the list; none empties a list)', off: 'back to plain cards and no reminders; what must not go out is kept'
     },
   },
-  'board html': { usage: 'brain board html (one page with the cards others may see; the project is the cwd\'s)', flags: { project: '<project> only its cards', all: 'the cards of every project', title: '<text> the page\'s title, remembered', out: '<file> (default .brain/public-board.html in the vault)' } },
+  'board html': { usage: 'brain board html (one page with the cards others may see, of the cwd\'s project; elsewhere say which, or --all)', flags: { project: '<project> only its cards', all: 'the cards of every project', title: '<text> the page\'s title, remembered', out: '<file or folder> (default .brain/public-board[-<project>].html in the vault)' } },
   'board lint': { usage: 'brain board lint (cards of the page with hashes, paths, emails, your words, no alias or date)', flags: { project: '<project> only its cards', all: 'the cards of every project' } },
-  'board published': { usage: 'brain board published --slug <slug> --version <version> (the last page made is live there)', flags: { slug: '<slug> the artifact', version: '<version> the version the publish returned', project: '<project> whose page', all: 'the page of every project', forget: 'the artifact is gone: the next publish makes a new one' } },
+  'board published': { usage: 'brain board published --slug <slug> --version <version> (the last page made is live there)', flags: { target: '<name> where: artifact (default), site, or a name of yours', slug: '<slug> the page\'s id there', version: '<version> the version the publish returned (artifact)', url: '<url> its address', project: '<project> whose page', all: 'the page of every project', forget: 'the page is gone (from --target, else from everywhere): the next publish makes a new one' } },
   'postmortem add': { usage: 'brain postmortem add "<title>"', flags: { project: ADD.project } },
   bootstrap: { usage: 'brain bootstrap', flags: { 'dry-run': 'print the plan, change nothing' } },
   plugins: { usage: 'brain plugins [<id> …]', flags: { 'dry-run': 'print what would be installed' } },
@@ -121,6 +121,7 @@ const FLAGS = {
   timeline: { usage: 'brain timeline (the steps of this session with durations and checkpoint lines, then the steps by time)', flags: { since: '<YYYY-MM-DD|<n>m|<n>h|<n>d> from when (default today)', all: 'the steps of every session' } },
   claims: { usage: 'brain claims (the resources and notes held now)', flags: {} },
   'note claims': { usage: 'brain note claims (the claims held now)', flags: {} },
+  'note status': { usage: 'brain note status "<task or issue>" "<text>" (replaces its state, in the section the note has for it)', flags: {} },
 };
 
 const GROUPS = {};

@@ -164,3 +164,38 @@ test('a name two notes share is refused; a vault-relative path picks one', () =>
   notes.tick(ctx, '20_Projects/alpha/Exporter spec', 'other box');
   assert.match(read(join(v, '20_Projects', 'alpha', 'Exporter spec.md')), /- \[x\] other box/);
 });
+
+test('status replaces the state of a task, whatever the heading\'s language, and nothing else', () => {
+  for (const [lang, head, log] of [['en', 'Status', 'Log'], ['it', 'Stato', 'Log']]) {
+    const m = setup(lang);
+    const tasks = require('../scripts/lib/tasks');
+    const { file } = tasks.addItem(m.ctx, 'task', { title: 'Export CSV' });
+    write(file, read(file).replace(`## ${log}`, `### Detail\nkept\n\n## ${log}`));
+    notes.setStatus(m.ctx, 'Export CSV', 'writer done, fonts left');
+    notes.setStatus(m.ctx, 'Export CSV', 'all done\nto check $& twice');
+    const text = read(file);
+    assert.ok(text.includes(`## ${head}\nall done\nto check $& twice\n\n### Detail\nkept\n\n## ${log}\n`), text);
+    assert.equal(text.match(/^## (Status|Stato)$/gm).length, 1);
+    assert.doesNotMatch(text, /fonts left/);
+  }
+});
+
+test('status: only tasks and issues, no headings, within the budget', () => {
+  const m = setup();
+  const tasks = require('../scripts/lib/tasks');
+  tasks.addItem(m.ctx, 'task', { title: 'Export CSV' });
+  assert.throws(() => notes.setStatus(m.ctx, 'Exporter spec', 'x'), /not-an-item/);
+  assert.throws(() => notes.setStatus(m.ctx, 'Export CSV', 'x\n## Log'), /bad-state/);
+  assert.throws(() => notes.setStatus({ ...m.ctx, budgets: { state: 20 } }, 'Export CSV', 'x'.repeat(21)), /bad-state/);
+});
+
+test('brain note status', async () => {
+  const m = setup();
+  const { main } = require('../scripts/brain');
+  const { io } = require('./helpers');
+  const tasks = require('../scripts/lib/tasks');
+  const { file } = tasks.addItem(m.ctx, 'task', { title: 'Export CSV' });
+  const o = io();
+  assert.equal(await main(['--config', m.cfgFile, '--workspace', 'w', 'note', 'status', 'Export CSV', 'half', 'done'], { cwd: m.code, ...o }), 0, o.errText());
+  assert.match(read(file), /## Status\nhalf done\n/);
+});

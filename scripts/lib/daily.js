@@ -63,7 +63,7 @@ function ensureSessionSection(vault, lang, sid, date, { startedAt } = {}) {
     const previous = previousSection(vault, sid, ymd(day), startedAt ? ymd(new Date(startedAt)) : undefined);
     const [heading, ...rest] = templates.fill(templates.load(lang, 'session.md'), { time: hhmm(start) }).replace(/\n+$/, '').split('\n');
     if (previous) {
-      const fields = previous.body.split('\n').filter((l) => CHECKPOINT.test(l));
+      const fields = previous.body.split(/\r?\n/).filter((l) => CHECKPOINT.test(l));
       rest.forEach((l, i) => {
         const key = fieldOf(l);
         const own = key && fields.find((x) => fieldOf(x) === key);

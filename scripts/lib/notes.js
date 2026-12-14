@@ -130,6 +130,36 @@ function append(ctx, name, { section, text }) {
   return edit(ctx, name, (lines) => insertInSection(lines, section, text));
 }
 
+const STATE = { en: 'Status', it: 'Stato' };
+
+// The state of a task or issue, replaced: the text under its Status heading (in whatever language the note has it), up
+// to the next heading. Current truth, not history: the Log keeps what was.
+function setStatus(ctx, name, text) {
+  const said = String(text).replace(/\r\n/g, '\n').trim();
+  const max = (ctx.budgets && ctx.budgets.state) || 600;
+  if (!said || said.length > max) throw fail('bad-state', { why: said ? `${said.length} characters, at most ${max}` : 'empty' });
+  if (said.split('\n').some((l) => heading(l))) throw fail('bad-state', { why: 'a heading in it would start another section' });
+  return edit(ctx, name, (lines, lay) => {
+    const tasks = require('./tasks');
+    const file = resolve(ctx, name);
+    if (!tasks.ITEM_KINDS.includes(tasks.kindOf(file, frontmatter.parse(lines.join('\n')).data))) throw fail('not-an-item');
+    const r = Object.values(STATE).map((h) => sectionRange(lines, lay, h)).find(Boolean);
+    const eol = eolOf(lines);
+    const body = said.split('\n').map((l) => l + eol);
+    if (!r) {
+      // before the first section, after the title
+      let at = lay.start;
+      while (at < lines.length && !(!lay.fenced.has(at) && heading(lines[at]) && heading(lines[at])[1].length > 1)) at++;
+      lines.splice(at, 0, `## ${STATE[ctx.lang] || STATE.en}${eol}`, ...body, eol);
+      return {};
+    }
+    let end = r.from;
+    while (end < r.to && !(!lay.fenced.has(end) && heading(lines[end])) && !lay.brain.has(end)) end++;
+    lines.splice(r.from, end - r.from, ...body, ...(end < lines.length ? [eol] : ['']));
+    return {};
+  });
+}
+
 // The one open checkbox (in `section` when given) whose text contains `query` (case and spacing ignored) is ticked.
 function tickLines(lines, query, { section } = {}) {
   const lay = layout(lines);
@@ -182,4 +212,4 @@ function verify(ctx, name, query, { proof }) {
   });
 }
 
-module.exports = { resolve, append, tick, verify, insertInSection, tickLines, norm, layout, bare, heading, openBox, OPEN_BOX, HEADING };
+module.exports = { resolve, append, setStatus, tick, verify, insertInSection, tickLines, norm, layout, bare, heading, openBox, OPEN_BOX, HEADING };

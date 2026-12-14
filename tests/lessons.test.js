@@ -12,6 +12,7 @@ function setup() {
   const repo = join(m.code, 'app');
   fs.mkdirSync(join(repo, '.git'), { recursive: true });
   write(join(repo, 'CLAUDE.md'), '# app\n\n- Run the unit tests with npm test before every commit.\n');
+  write(join(repo, '.agents', 'skills', 'deploy', 'SKILL.md'), '# deploy\n');
   write(join(repo, '.claude', 'skills', 'release', 'SKILL.md'), '# release\n\n- Tag after the changelog.\n');
   const home = join(m.t, 'home');
   write(join(home, '.claude', 'CLAUDE.md'), '# me\n\n- Never push without asking.\n');
@@ -30,7 +31,7 @@ test('claudeProjectDir turns a folder into the name Claude Code gives its projec
 test('destinations that exist, by kind; duplicates sharing most words', () => {
   const m = setup();
   const d = lessons.destinations({ cwd: m.repo, home: m.home, vault: m.vault, project: 'app' });
-  assert.deepEqual(d.repo, [join(m.repo, 'CLAUDE.md'), join(m.repo, '.claude', 'skills', 'release', 'SKILL.md')]);
+  assert.deepEqual(d.repo, [join(m.repo, 'CLAUDE.md'), join(m.repo, '.claude', 'skills', 'release', 'SKILL.md'), join(m.repo, '.agents', 'skills', 'deploy', 'SKILL.md')]);
   assert.deepEqual(d.memory, [m.memory]);
   assert.deepEqual(d.vault, ['20_Projects/app.md', 'DECISIONS.md', 'MEMORY.md']);
   assert.deepEqual(d.machine, [join(m.home, '.claude', 'CLAUDE.md')]);

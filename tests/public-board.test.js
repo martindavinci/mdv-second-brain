@@ -124,8 +124,8 @@ test('board setup turns the public format on, keeps what it is not given, and --
   const ws = () => loadConfig(m.cfgFile).workspaces.w.publicBoard;
   assert.equal((await cli(m, ['board', 'setup'])).code, 0);
   assert.deepEqual(ws(), {});
-  await cli(m, ['board', 'setup', '--title', 'Our game', '--skip-tag', 'internal', '--skip-tag', '#ops', '--lint-word', 'lane', '--accent', '#0a5cff', '--done-max', '5']);
-  assert.deepEqual(ws(), { title: 'Our game', skipTags: ['internal', 'ops'], lintWords: ['lane'], accent: '#0a5cff', doneMax: 5 });
+  await cli(m, ['board', 'setup', '--title', 'Our game', '--skip-tag', '#ops', '--lint-word', 'lane', '--accent', '#0a5cff', '--done-max', '5']);
+  assert.deepEqual(ws(), { title: 'Our game', skipTags: ['ops'], lintWords: ['lane'], accent: '#0a5cff', doneMax: 5 });
   await cli(m, ['board', 'setup', '--lint-word', 'none']);
   assert.deepEqual(ws().lintWords, []);
   assert.equal(ws().title, 'Our game');
@@ -133,17 +133,22 @@ test('board setup turns the public format on, keeps what it is not given, and --
   assert.equal(bad.code, 2);
   assert.match(bad.err, /accent/);
   assert.equal(ws().accent, '#0a5cff');
+  // off: plain cards again, and what must not go out still does not
   await cli(m, ['board', 'setup', '--off']);
-  assert.equal(ws(), undefined);
+  assert.equal(ws().off, true);
+  assert.deepEqual(ws().skipTags, ['ops']);
+  assert.equal(pub.settings(loadConfig(m.cfgFile), 'w').on, false);
+  await cli(m, ['board', 'setup']);
+  assert.equal(ws().off, undefined);
 });
 
 test('board html writes one page with the filtered cards only, and says what it holds', async () => {
   const m = setup('## ToDo\n\n- [ ] [[Internal name|Alpha]] — soon @{2026-06-01} #fix\n- [ ] [[b|Beta]] #internal\n\n## Completed\n\n- [x] [[c|Gamma]] @{2026-06-02}\n\n');
-  const r = await cli(m, ['--json', 'board', 'html', '--title', 'Our <game>', '--out', 'page.html']);
+  const r = await cli(m, ['--json', 'board', 'html', '--all', '--title', 'Our <game>', '--out', 'page.html']);
   assert.equal(r.code, 0, r.err);
   const v = JSON.parse(r.text);
   assert.equal(v.file, join(m.code, 'page.html'));
-  assert.deepEqual([v.slug, v.version, v.counts, v.hidden], [null, null, { ToDo: 1, Completed: 1 }, 1]);
+  assert.deepEqual([v.project, v.published, v.counts, v.hidden], [null, [], { ToDo: 1, Completed: 1 }, 1]);
   const html = read(v.file);
   assert.match(html, /^<!DOCTYPE html>/);
   assert.match(html, /<title>Our &lt;game&gt;<\/title>/);
@@ -152,14 +157,14 @@ test('board html writes one page with the filtered cards only, and says what it 
   assert.doesNotMatch(html, /(src|href)="http/);
   assert.deepEqual(dataOf(html).lanes[0].cards, [{ t: 'Alpha', s: 'soon', d: '2026-06-01', g: ['fix'] }]);
   // the title is remembered, the default file is in .brain (never in git)
-  const again = JSON.parse((await cli(m, ['--json', 'board', 'html'])).text);
+  const again = JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text);
   assert.equal(again.file, join(m.vault, '.brain', 'public-board.html'));
   assert.match(read(again.file), /<title>Our &lt;game&gt;/);
 });
 
 test('board html: a card cannot close the data block or add markup', async () => {
   const m = setup('## ToDo\n\n- [ ] </script><script>alert(1)</script> — <img src=x onerror=alert(1)>\n\n## <b>Lane</b>\n\n');
-  const html = read(JSON.parse((await cli(m, ['--json', 'board', 'html'])).text).file);
+  const html = read(JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text).file);
   assert.doesNotMatch(html, /<script>alert|<img src=x|<b>Lane/);
   assert.equal(dataOf(html).lanes[0].cards[0].t, '</script><script>alert(1)</script>');
   assert.doesNotMatch(html, /innerHTML|insertAdjacentHTML|document\.write/);
@@ -167,7 +172,7 @@ test('board html: a card cannot close the data block or add markup', async () =>
 
 test('board html refuses a card that looks like a secret and writes nothing', async () => {
   const m = setup('## ToDo\n\n- [ ] Login — password: hunter2hunter2\n\n');
-  const r = await cli(m, ['board', 'html', '--out', 'page.html']);
+  const r = await cli(m, ['board', 'html', '--all', '--out', 'page.html']);
   assert.equal(r.code, 5);
   assert.match(r.err, /Login/);
   assert.doesNotMatch(r.err, /hunter2/);
@@ -191,32 +196,32 @@ test('board html: the project is the cwd\'s; --all takes every project; an unkno
 
 test('board lint lists the cards that would be published, with the reason; it never fails', async () => {
   const m = setup('## ToDo\n\n- [ ] [[a|Alpha]] — in 1a2b3c4 @{2026-06-01}\n- [ ] [[b|Beta]] — 1a2b3c4 #internal\n\n');
-  const r = await cli(m, ['board', 'lint']);
+  const r = await cli(m, ['board', 'lint', '--all']);
   assert.equal(r.code, 0);
   assert.match(r.text, /^1 card to fix/);
   assert.match(r.text, /- Alpha \(ToDo\) — hash: 1a2b3c4/);
   assert.doesNotMatch(r.text, /Beta/);
-  const ok = await cli(setup('## ToDo\n\n'), ['board', 'lint']);
+  const ok = await cli(setup('## ToDo\n\n'), ['board', 'lint', '--all']);
   assert.match(ok.text, /nothing to fix/);
 });
 
 test('published: slug and version come back in a later session; changed cards are new', async () => {
   const m = setup('## ToDo\n\n- [ ] [[a|Alpha]] @{2026-06-01}\n- [ ] [[b|Beta]] @{2026-06-01}\n\n## In Progress\n\n');
-  const none = await cli(m, ['board', 'published', '--slug', 's-1', '--version', 'v1']);
+  const none = await cli(m, ['board', 'published', '--all', '--slug', 's-1', '--version', 'v1']);
   assert.equal(none.code, 2);
   assert.match(none.err, /brain board html/);
-  await cli(m, ['board', 'html']);
-  assert.equal((await cli(m, ['board', 'published', '--slug', 's-1', '--version', 'v1'])).code, 0);
-  assert.equal((await cli(m, ['board', 'published', '--slug', 's-1'])).code, 2);
+  await cli(m, ['board', 'html', '--all']);
+  assert.equal((await cli(m, ['board', 'published', '--all', '--slug', 's-1', '--version', 'v1'])).code, 0);
+  assert.equal((await cli(m, ['board', 'published', '--all', '--slug', 's-1'])).code, 2);
 
   write(m.board, read(m.board).replace('- [ ] [[b|Beta]] @{2026-06-01}\n', '').replace('## In Progress\n\n', '## In Progress\n\n- [ ] [[b|Beta]] @{2026-06-09}\n'));
-  const v = JSON.parse((await cli(m, ['--json', 'board', 'html'])).text);
-  assert.deepEqual([v.slug, v.version], ['s-1', 'v1']);
+  const v = JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text);
+  assert.deepEqual(v.published, [{ target: 'artifact', slug: 's-1', version: 'v1', url: null }]);
   const d = dataOf(read(v.file));
   assert.deepEqual(d.lanes.flatMap((l) => l.cards.map((c) => [c.t, !!c.n])), [['Alpha', false], ['Beta', true]]);
 
-  assert.equal((await cli(m, ['board', 'published', '--forget'])).code, 0);
-  assert.equal(JSON.parse((await cli(m, ['--json', 'board', 'html'])).text).slug, null);
+  assert.equal((await cli(m, ['board', 'published', '--all', '--forget'])).code, 0);
+  assert.equal(JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text).published.length, 0);
 });
 
 test('the reminder speaks only when what others see changed', async () => {
@@ -224,15 +229,15 @@ test('the reminder speaks only when what others see changed', async () => {
   const cfg = () => loadConfig(m.cfgFile);
   const remind = () => pub.reminder(cfg(), 'w', m.ctx);
   assert.equal(remind(), null);
-  await cli(m, ['board', 'html']);
+  await cli(m, ['board', 'html', '--all']);
   assert.equal(remind(), null);
-  await cli(m, ['board', 'published', '--slug', 's-1', '--version', 'v1']);
+  await cli(m, ['board', 'published', '--all', '--slug', 's-1', '--version', 'v1']);
   assert.equal(remind(), null);
   write(m.board, read(m.board).replace('[[b|Beta]]', '[[b|Beta two]]'));
   assert.equal(remind(), null);
   // a page made but not published does not count as published
   write(m.board, read(m.board).replace('|Alpha]]', '|Alpha two]] — in 1a2b3c4'));
-  await cli(m, ['board', 'html']);
+  await cli(m, ['board', 'html', '--all']);
   assert.match(remind(), /public board.*changed since.*2026-06-10.*brain board html.*1 card to fix/);
   const c = await cli(m, ['commit', '-m', 'x']);
   assert.match(c.text, /public board.*changed since/);
@@ -291,9 +296,142 @@ test('a date kept as a link is not the card\'s note', () => {
 test('a board with a long Done stays a small page', async () => {
   const cards = Array.from({ length: 120 }, (_, i) => `- [x] [[note ${i}|Finished thing number ${i}]] — live for everyone since the last update @{2026-05-${String((i % 28) + 1).padStart(2, '0')}} #feature #content`);
   const m = setup(`## ToDo\n\n## Completed\n\n${cards.join('\n')}\n\n`);
-  const file = JSON.parse((await cli(m, ['--json', 'board', 'html'])).text).file;
+  const file = JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text).file;
   assert.ok(fs.statSync(file).size < 100 * 1024, String(fs.statSync(file).size));
   const d = dataOf(read(file));
   assert.equal(d.lanes[1].cards.length, 120);
   assert.equal(d.doneMax, 12);
+});
+
+test('board html, lint and published ask for a scope when the folder has no project', async () => {
+  const m = setup('## ToDo\n\n- [ ] [[a|Alpha]]\n\n');
+  for (const args of [['html'], ['lint'], ['published', '--slug', 's', '--version', 'v'], ['html', '--project']]) {
+    const r = await cli(m, ['board', ...args]);
+    assert.equal(r.code, 2, args.join(' '));
+    assert.match(r.err, /--project/);
+  }
+  assert.ok(!fs.existsSync(join(m.vault, '.brain', 'public-board.html')));
+});
+
+test('the command to run after publishing names the scope; a page belongs to one scope', async () => {
+  const m = setup('## ToDo\n\n- [ ] [[One]]\n\n');
+  note(m, 'One', {}, 'shop');
+  await cli(m, ['board', 'html', '--all']);
+  const r = await cli(m, ['board', 'html', '--project', 'shop']);
+  assert.match(r.text, /brain board published --project "shop" --slug/);
+  assert.equal(JSON.parse((await cli(m, ['--json', 'board', 'html', '--project', 'shop'])).text).project, 'shop');
+  assert.equal((await cli(m, ['board', 'published', '--project', 'shop', '--slug', 's-1', '--version', 'v1'])).code, 0);
+  const other = await cli(m, ['board', 'published', '--all', '--slug', 's-1', '--version', 'v2']);
+  assert.equal(other.code, 2);
+  assert.match(other.err, /s-1.*shop/);
+});
+
+test('a page may live in several places, each with its own address', async () => {
+  const m = setup('## ToDo\n\n- [ ] [[a|Alpha]] @{2026-06-01}\n\n');
+  const places = async () => JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text).published;
+  await cli(m, ['board', 'html', '--all']);
+  await cli(m, ['board', 'published', '--all', '--slug', 's-1', '--version', 'v1']);
+  // another host may have no versions
+  assert.equal((await cli(m, ['board', 'published', '--all', '--target', 'site', '--slug', 'x-9', '--url', 'https://example.com/b'])).code, 0);
+  assert.deepEqual(await places(), [{ target: 'artifact', slug: 's-1', version: 'v1', url: null }, { target: 'site', slug: 'x-9', version: null, url: 'https://example.com/b' }]);
+  write(m.board, read(m.board).replace('Alpha', 'Alpha two'));
+  await cli(m, ['board', 'html', '--all']);
+  await cli(m, ['board', 'published', '--all', '--slug', 's-1', '--version', 'v2']);
+  // only the place left behind is named
+  assert.match(pub.reminder(loadConfig(m.cfgFile), 'w', m.ctx), /published on 2026-06-10 \(site\)/);
+  await cli(m, ['board', 'published', '--all', '--forget', '--target', 'site']);
+  assert.equal(pub.reminder(loadConfig(m.cfgFile), 'w', m.ctx), null);
+  assert.equal((await places()).length, 1);
+});
+
+test('off: the reminder is silent and the exclusions stay', async () => {
+  const m = setup('## ToDo\n\n- [ ] [[a|Alpha]]\n\n## Review\n\n- [ ] [[b|Beta]]\n\n');
+  await cli(m, ['board', 'setup', '--skip-column', 'Review']);
+  await cli(m, ['board', 'html', '--all']);
+  await cli(m, ['board', 'published', '--all', '--slug', 's-1', '--version', 'v1']);
+  await cli(m, ['board', 'setup', '--off']);
+  write(m.board, read(m.board).replace('Alpha', 'Alpha two'));
+  assert.equal(pub.reminder(loadConfig(m.cfgFile), 'w', m.ctx), null);
+  assert.doesNotMatch(read(JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text).file), /Beta|Review/);
+});
+
+test('internal and the Kanban archive stay out whatever the lists say', () => {
+  const m = setup('## ToDo\n\n- [ ] [[a|Alpha]] #internal\n- [ ] [[b|Beta]] #ops\n\n## Archive\n\n- [ ] [[c|Gamma]]\n\n');
+  const s = pub.settings({ workspaces: { w: { publicBoard: { skipTags: [], skipColumns: [] } } } }, 'w');
+  assert.deepEqual(pub.collect(m.ctx, { settings: s }).lanes.map((l) => [l.name, l.cards.map((c) => c.title)]), [['ToDo', ['Beta']]]);
+});
+
+test('internal on the note counts however it is written', () => {
+  const m = setup(`## ToDo\n\n${['A', 'B', 'C', 'D', 'E'].map((n) => `- [ ] [[${n}]]`).join('\n')}\n- [ ] [[F]]\n    detail\n    \n    #internal\n\n`);
+  note(m, 'A', { tags: 'internal, x' });
+  note(m, 'B', { tags: 'x internal' });
+  note(m, 'C', { tag: 'internal' });
+  note(m, 'D', {});
+  write(join(m.vault, '10_Notes', 'Tasks', 'D.md'), `${read(join(m.vault, '10_Notes', 'Tasks', 'D.md'))}\nfor us only #internal\n`);
+  note(m, 'E', { tags: 'x' });
+  assert.deepEqual(pub.collect(m.ctx, { settings: defaults }).lanes[0].cards.map((c) => c.title), ['E']);
+});
+
+test('the page names no tag that is not on it', async () => {
+  const m = setup();
+  write(m.board, `${HEAD}## ToDo\n\n- [ ] [[a|Alpha]] #Fix\n\n${settingsBlock({ 'tag-colors': ['#fix', '#internal/client', '#area/secret'].map((tagKey) => ({ tagKey, color: '#333' })) })}`);
+  const html = read(JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text).file);
+  assert.deepEqual(dataOf(html).colors, { fix: { color: '#333' } });
+});
+
+test('lint: a second link that shows a note name, an empty title, a secret', () => {
+  const lint = (text) => pub.lintCard({ ...pub.parseCard(text), checked: false }, {}).map((p) => p.rule);
+  assert.deepEqual(lint('[[a|Alpha]] — see [[Private name]] @{2026-06-01}'), ['no-alias']);
+  assert.deepEqual(lint('[[a|Alpha]] — see [[b|the plan]] @{2026-06-01}'), []);
+  assert.deepEqual(lint('[[a|]] @{2026-06-01}'), ['no-title']);
+  assert.deepEqual(lint('![[shot.png]] @{2026-06-01}'), ['no-title']);
+  assert.deepEqual(lint('[[a|Alpha]] — password: hunter2hunter2 @{2026-06-01}'), ['secret']);
+  assert.deepEqual(lint('[[a|Alpha]] — https://me:pw12@example.com/x @{2026-06-01}'), ['secret']);
+  // the report never repeats the secret
+  assert.doesNotMatch(JSON.stringify(pub.lintCard({ ...pub.parseCard('[[a|Alpha]] — password: hunter2hunter2'), checked: false }, {})), /hunter2/);
+});
+
+test('parseCard: HTML comments, an unclosed comment and line breaks do not show', () => {
+  assert.equal(pub.parseCard('[[a|Alpha]] — one<br>two <!-- for us --> three').text, 'one two three');
+  assert.equal(pub.parseCard('[[a|Alpha]] — one %% for us').text, 'one');
+  assert.equal(pub.parseCard('[[a|Alpha]] — one <!-- for us').text, 'one');
+});
+
+test('a typed card with a date link or an embed before its end is left as it is', () => {
+  const typed = ['- [ ] @[[2026-06-01]] leading date', '- [ ] mid @[[2026-06-01]] date', '- [ ] ![[img.png]] embed first', '- [ ] ![[img.png]]'];
+  const m = setup(`## ToDo\n\n${typed.join('\n')}\n\n`);
+  tasks.syncFromBoard(m.ctx);
+  assert.deepEqual(cardsOf(m), typed);
+  assert.equal(tasks.itemFiles(m.vault).length, 0);
+});
+
+test('a date in another format is left alone', () => {
+  assert.equal(board.setDate('[[a|Alpha]] @{31-01-2027}', '2026-06-01'), '[[a|Alpha]] @{31-01-2027}');
+  assert.equal(board.setDate('[[a|Alpha]] @@{10:30}', '2026-06-01'), '[[a|Alpha]] @@{10:30} @{2026-06-01}');
+});
+
+test('off: a card put back for a note is the plain link', () => {
+  const m = setup('## ToDo\n\n');
+  note(m, 'Orphan', { title: '"Orphan: a title"' });
+  tasks.syncFromBoard(m.ctx);
+  assert.deepEqual(cardsOf(m), ['- [ ] [[Orphan]]']);
+});
+
+test('renaming a project keeps where its page is', async () => {
+  const m = setup('## ToDo\n\n- [ ] [[One]]\n\n');
+  note(m, 'One', {}, 'shop');
+  tasks.addProjectHub(m.ctx, 'shop');
+  await cli(m, ['board', 'html', '--project', 'shop']);
+  await cli(m, ['board', 'published', '--project', 'shop', '--slug', 's-1', '--version', 'v1']);
+  assert.equal((await cli(m, ['project', 'rename', 'shop', 'store'])).code, 0);
+  const r = await cli(m, ['--json', 'board', 'html', '--project', 'store']);
+  assert.equal(JSON.parse(r.text).published[0].slug, 's-1');
+});
+
+test('board: a flag without its value is an error; --out may be a folder', async () => {
+  const m = setup('## ToDo\n\n');
+  for (const args of [['html', '--out', '--all'], ['setup', '--title', '--lang', 'it']]) assert.equal((await cli(m, ['board', ...args])).code, 2, args.join(' '));
+  assert.ok(!fs.existsSync(join(m.code, '--all')));
+  const r = JSON.parse((await cli(m, ['--json', 'board', 'html', '--all', '--out', '.'])).text);
+  assert.equal(r.file, join(m.code, 'public-board.html'));
 });

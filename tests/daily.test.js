@@ -134,3 +134,11 @@ test('days before the session started are not searched for its previous section'
   assert.equal(daily.previousSection(v, 'aaaaaaaa', '2026-10-10', '2026-10-01').name, '2026-10-01');
   assert.equal(daily.ensureSessionSection(v, 'en', 'aaaaaaaa', now, { startedAt: now.toISOString() }).continuedFrom, null);
 });
+
+test('a daily saved with CRLF carries clean lines', () => {
+  const { vault: v } = makeVault();
+  const r = daily.checkpoint(v, 'en', 'aaaaaaaa', { status: 'half' }, new Date(2026, 9, 21, 9, 0));
+  write(r.file, read(r.file).replace(/\n/g, '\r\n'));
+  const next = daily.ensureSessionSection(v, 'en', 'aaaaaaaa', new Date(2026, 9, 22, 8, 30));
+  assert.match(read(next.file), /- Status: half\n/);
+});

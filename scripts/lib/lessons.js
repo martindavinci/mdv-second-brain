@@ -41,12 +41,15 @@ function destinations({ cwd, home, vault, project }) {
   const out = { repoDir: repo, repo: [], memory: [], vault: [], machine: [] };
   if (repo) {
     for (const f of ['CLAUDE.md', 'AGENTS.md']) if (exists(path.join(repo, f))) out.repo.push(path.join(repo, f));
-    const skills = path.join(repo, '.claude', 'skills');
-    let names = [];
-    try {
-      names = fs.readdirSync(skills).sort();
-    } catch {}
-    for (const n of names) if (exists(path.join(skills, n, 'SKILL.md'))) out.repo.push(path.join(skills, n, 'SKILL.md'));
+    // Claude Code's and Codex's
+    for (const host of ['.claude', '.agents']) {
+      const skills = path.join(repo, host, 'skills');
+      let names = [];
+      try {
+        names = fs.readdirSync(skills).sort();
+      } catch {}
+      for (const n of names) if (exists(path.join(skills, n, 'SKILL.md'))) out.repo.push(path.join(skills, n, 'SKILL.md'));
+    }
   }
   const mem = path.join(home, '.claude', 'projects', claudeProjectDir(repo || path.resolve(cwd)), 'memory');
   if (isDir(mem)) out.memory.push(mem);

@@ -246,7 +246,7 @@ function handle(event, input, env) {
       const behind = boardReminder(cfg, ws, { vault: v, boardFile: path.join(v, require('./lib/config').boardPathFor(cfg, ws)), lang: vault.languageFor(cfg, ws) });
       return JSON.stringify({
         decision: 'block',
-        reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing.${behind ? ` ${behind}.` : ''} Do not mention this to the user.`,
+        reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing. Do not mention this to the user.${behind ? ` Also: ${behind} (the skill's board.md says when to publish and when to tell the user).` : ''}`,
       });
     }
     return '';

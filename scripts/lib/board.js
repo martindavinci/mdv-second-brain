@@ -66,8 +66,10 @@ function splitMeta(text) {
   return m ? { title: m[1], meta: m[2] } : { title: text, meta: '' };
 }
 
-// The card with this date (`@{YYYY-MM-DD}`): the one it has is replaced where it is, else it goes at the end.
+// The card with this date (`@{YYYY-MM-DD}`): the one it has is replaced where it is, else it goes at the end. A
+// date written in another format (the Kanban plugin lets one choose) is left as it is.
 function setDate(text, day) {
+  if (!DATE.test(text) && /(?<!@)@\{[^}]*\}/.test(text)) return text;
   if (!DATE.test(text)) return `${text.trimEnd()} @{${day}}`;
   return text.replace(DATE, (all) => (all.startsWith('@{') ? `@{${day}}` : `@[[${day}]]`));
 }

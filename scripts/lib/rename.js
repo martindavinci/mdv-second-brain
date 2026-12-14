@@ -152,6 +152,7 @@ function applyRename(ctx, plan) {
       if (rewriteLinks(text, names) !== text) linksRewritten++;
     }
   }
+  require('./publicboard').renameScope(vault, from, to);
   const repos = require('./repos');
   const record = repos.readRecord(vault);
   if (record[from]) {

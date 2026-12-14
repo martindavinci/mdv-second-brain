@@ -303,8 +303,8 @@ test('I9 a hand-written Bugs.md is kept as legacy before indexes are generated',
 
 // --- I10: "only this chat" never maps the folder ---
 
-test('I10 SKILL.md activates "only this chat" without init', () => {
-  const skill = fs.readFileSync(join(__dirname, '..', 'skills', 'second-brain', 'SKILL.md'), 'utf8');
+test('I10 the skill activates "only this chat" without init', () => {
+  const skill = fs.readFileSync(join(__dirname, '..', 'skills', 'second-brain', 'activation.md'), 'utf8');
   const line = skill.split('\n').find((l) => /only this chat/.test(l) && /attach/.test(l));
   assert.ok(line, 'no attach line');
   assert.doesNotMatch(line, /brain init/);

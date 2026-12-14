@@ -72,7 +72,7 @@ const cardOf = (c, lane) => {
 };
 const draw = () => {
   const q = $('q').value.trim().toLowerCase(), filtering = q || picked.size;
-  const hit = (c) => (!q || [c.t, c.s || '', ...(c.g || [])].join(' ').toLowerCase().includes(q)) && [...picked].every((g) => (c.g || []).includes(g));
+  const hit = (c) => (!q || [c.t, c.s || '', ...(c.g || [])].join(' ').toLowerCase().includes(q)) && [...picked].every((g) => (c.g || []).some((x) => x.toLowerCase() === g));
   $('board').replaceChildren(...D.lanes.map((lane, i) => {
     const all = lane.cards.filter(hit), cut = lane.done && !filtering && !open.has(i) ? all.slice(0, D.doneMax) : all;
     const s = el('section'), h = el('h2'), ul = el('ul');
@@ -88,9 +88,9 @@ const draw = () => {
   $('clear').hidden = !filtering;
   for (const b of $('tags').children) b.setAttribute('aria-pressed', picked.has(b.dataset.tag));
 };
-const count = new Map(); for (const l of D.lanes) for (const c of l.cards) for (const g of c.g || []) count.set(g, (count.get(g) || 0) + 1);
-$('tags').append(...[...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g, n]) => {
-  const b = el('button', '', g + ' ' + n); b.type = 'button'; b.dataset.tag = g; b.onclick = () => { picked.has(g) ? picked.delete(g) : picked.add(g); draw(); }; return b;
+const count = new Map(); for (const l of D.lanes) for (const c of l.cards) for (const g of c.g || []) { const k = g.toLowerCase(), o = count.get(k) || { g, n: 0 }; o.n++; count.set(k, o); }
+$('tags').append(...[...count].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0])).map(([k, o]) => {
+  const b = el('button', '', o.g + ' ' + o.n); b.type = 'button'; b.dataset.tag = k; b.onclick = () => { picked.has(k) ? picked.delete(k) : picked.add(k); draw(); }; return b;
 }));
 $('info').textContent = D.lanes.reduce((n, l) => n + l.cards.length, 0) + ' ' + T.cards + ' · ' + T.updated + ' ' + fmt.format(day(D.updated));
 $('q').oninput = draw; $('clear').onclick = () => { $('q').value = ''; picked.clear(); draw(); $('q').focus(); };

@@ -180,6 +180,9 @@ function cardText(ctx, name, title) {
   return board.setDate(/[[\]|]/.test(shown) ? `[[${name}]]` : `[[${name}|${shown}]]`, today(ctx));
 }
 
+// A card put back for a note that has none on any board.
+const backText = (ctx, name, title) => (ctx.publicCards ? cardText(ctx, name, title) : `[[${name}]]`);
+
 // A card that changed lane: its date follows when the public board is on.
 const movedText = (ctx, text) => (ctx.publicCards ? board.setDate(text, today(ctx)) : text);
 
@@ -272,6 +275,8 @@ function syncFromBoard(ctx) {
           file = lookup(idx, card.text);
           let typed = card.text;
           if (!file) ({ title: typed, meta } = board.splitMeta(card.text));
+          // an embed, or a date link in the middle, cannot be part of a title: the card stays as typed, without a note
+          if (!file && /[@!]\[\[|!\[/.test(typed)) continue;
           try {
             title = titleText(typed);
           } catch {}
@@ -334,7 +339,7 @@ function syncFromBoard(ctx) {
     const status = note.data.status;
     if (!board.STATUSES.includes(status) || !ITEM_KINDS.includes(kindOf(file, note.data))) continue;
     const target = boardEntry(ctx, list, projectOfNote(file, note.data));
-    board.appendCard(board.ensureStatusLane(target.B, status), { checked: status === 'completed', text: cardText(ctx, canon, note.data.title) });
+    board.appendCard(board.ensureStatusLane(target.B, status), { checked: status === 'completed', text: backText(ctx, canon, note.data.title) });
     seen.add(lower(canon));
     res.cardsAdded++;
   }
@@ -518,7 +523,7 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   const list = openBoards(ctx);
   const removed = removeCards(list, canon);
   const lines = removed ? removed.lines.slice() : [board.cardLine({ checked: false, text: `[[${canon}]]` })];
-  const text = !removed ? cardText(ctx, canon, note.data.title) : note.data.status === status ? removed.text : movedText(ctx, removed.text);
+  const text = !removed ? backText(ctx, canon, note.data.title) : note.data.status === status ? removed.text : movedText(ctx, removed.text);
   lines[0] = board.cardLine({ checked: status === 'completed', text });
   board.appendCardLines(board.ensureStatusLane(boardEntry(ctx, list, projectOfNote(file, note.data)).B, status), lines);
   saveBoards(list);

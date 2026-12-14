@@ -78,7 +78,7 @@ const FLAGS = {
     flags: {
       title: '<text> the page\'s title', lang: '<code> the language of the page\'s own words (default: the vault\'s; en and it exist)', accent: '<#rrggbb> the page\'s colour',
       'done-max': '<n> done cards shown before "Show all" (default 12)', 'stale-days': '<n> in progress without news for n days (default 14)',
-      'skip-column': '<column> never published (repeatable; replaces the list: Discarded; none empties it; the Kanban archive never is)', 'skip-tag': '<tag> cards with it are never published (repeatable; replaces the list; internal always is in it)',
+      'skip-column': '<column> never published (repeatable; with Discarded, unless none is given too; the Kanban archive never is)', 'skip-tag': '<tag> cards with it are never published (repeatable; replaces the list; internal always is in it)',
       'lint-word': '<word> a word lint reports (repeatable; replaces the list; none empties a list)', off: 'back to plain cards and no reminders; what must not go out is kept'
     },
   },

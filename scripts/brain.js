@@ -523,7 +523,7 @@ function cmdBoard(env, sub) {
   const { flags } = env;
   const now = env.now || new Date();
   // `--out --all` would take the next flag as a file name
-  for (const [k, v] of Object.entries(flags)) if ([].concat(v).some((x) => typeof x === 'string' && /^--[a-z]/.test(x))) throw new CliError(2, `missing --${k} value`);
+  for (const [k, v] of Object.entries(flags)) if ([].concat(v).some((x) => typeof x === 'string' && /^--[a-z][a-z-]*$/.test(x))) throw new CliError(2, `missing --${k} value`);
   if (sub === 'setup') return boardSetup(env, ws, pub);
   if (flags.all && str(flags.project)) throw new CliError(2, 'use --project <p> or --all, not both');
   if ('project' in flags) requireArg(str(flags.project), '--project <p>');
@@ -533,10 +533,13 @@ function cmdBoard(env, sub) {
   if (project && sub !== 'published') knownProject(ctx, project);
   const scope = project ? `project ${project}` : 'every project';
   const flag = pub.scopeFlag(project);
+  for (const k of ['target', 'url', 'out', 'title']) if (k in flags) requireArg(str(flags[k]), `--${k} value`);
   const fix = (list) => [`${pub.toFix(list.length)} before publishing (${scope}):`, ...list.map((c) => `- ${c.card} (${c.column}) — ${c.problems.map((p) => `${p.rule}: ${p.detail}`).join('; ')}`)];
   switch (sub) {
     case 'html': {
       const file = str(flags.out);
+      // a trailing slash says folder, also for one that is not there yet
+      if (file && /[\\/]$/.test(file)) fs.mkdirSync(path.resolve(env.cwd, file), { recursive: true });
       const r = pub.writePage(ctx, { project, settings: s, title: str(flags.title), file: file && path.resolve(env.cwd, file), now });
       const counts = Object.entries(r.counts).map(([k, n]) => `${k} ${n}`).join(', ');
       const lines = [
@@ -592,7 +595,10 @@ function boardSetup(env, ws, pub) {
     if (!(flag in flags)) continue;
     const given = list(flags[flag]).map((x) => (key === 'skipTags' ? x.replace(/^#/, '') : x).trim()).filter(Boolean);
     if (!given.length) throw new CliError(2, `missing --${flag} value (none empties the list)`);
-    next[key] = given.length === 1 && given[0].toLowerCase() === 'none' ? [] : given;
+    // `none` drops what is there by default (the Discarded column)
+    const named = given.filter((x) => x.toLowerCase() !== 'none');
+    const base = key === 'skipColumns' && named.length === given.length ? pub.DEFAULTS.skipColumns.filter((c) => c === 'Discarded' && !named.some((x) => x.toLowerCase() === 'discarded')) : [];
+    next[key] = [...base, ...named];
   }
   // checked before it is saved
   const s = pub.settings({ workspaces: { [ws]: { publicBoard: next } } }, ws);

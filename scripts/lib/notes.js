@@ -131,6 +131,8 @@ function append(ctx, name, { section, text }) {
 }
 
 const STATE = { en: 'Status', it: 'Stato' };
+// "Log" over "---" is a heading too
+const underlined = (lines, i) => !!bare(lines[i]).trim() && i + 1 < lines.length && /^(-{2,}|=+)\s*$/.test(bare(lines[i + 1])) && !/^\s*\|/.test(lines[i]);
 
 // The state of a task or issue, replaced: the text under its Status heading (in whatever language the note has it), up
 // to the next heading. Current truth, not history: the Log keeps what was.
@@ -138,7 +140,10 @@ function setStatus(ctx, name, text) {
   const said = String(text).replace(/\r\n/g, '\n').trim();
   const max = (ctx.budgets && ctx.budgets.state) || 600;
   if (!said || said.length > max) throw fail('bad-state', { why: said ? `${said.length} characters, at most ${max}` : 'empty' });
-  if (said.split('\n').some((l) => heading(l))) throw fail('bad-state', { why: 'a heading in it would start another section' });
+  const own = said.split('\n');
+  if (own.some((l, i) => heading(l) || underlined(own, i))) throw fail('bad-state', { why: 'a heading in it would start another section' });
+  if (own.filter((l) => /^\s*(`{3,}|~{3,})/.test(l)).length % 2) throw fail('bad-state', { why: 'a code block in it is not closed' });
+  if (/<!--\s*\/?brain:/.test(said)) throw fail('bad-state', { why: 'brain markers belong to the generated sections' });
   return edit(ctx, name, (lines, lay) => {
     const tasks = require('./tasks');
     const file = resolve(ctx, name);
@@ -150,11 +155,20 @@ function setStatus(ctx, name, text) {
       // before the first section, after the title
       let at = lay.start;
       while (at < lines.length && !(!lay.fenced.has(at) && heading(lines[at]) && heading(lines[at])[1].length > 1)) at++;
-      lines.splice(at, 0, `## ${STATE[ctx.lang] || STATE.en}${eol}`, ...body, eol);
+      const title = `## ${STATE[ctx.lang] || STATE.en}${eol}`;
+      if (at < lines.length) {
+        lines.splice(at, 0, title, ...body, eol);
+        return {};
+      }
+      while (lines.length && bare(lines[lines.length - 1]) === '') lines.pop();
+      lines[lines.length - 1] = bare(lines[lines.length - 1]) + eol;
+      lines.push(eol, title, ...body, '');
       return {};
     }
     let end = r.from;
-    while (end < r.to && !(!lay.fenced.has(end) && heading(lines[end])) && !lay.brain.has(end)) end++;
+    while (end < r.to && !(!lay.fenced.has(end) && (heading(lines[end]) || underlined(lines, end))) && !lay.brain.has(end)) end++;
+    // a heading inside a code block here means a block left open more often than code: never risk the sections after it
+    if (lines.slice(r.from, end).some((l) => heading(l))) throw fail('bad-state', { why: 'a code block under the heading holds headings or is not closed: fix it by hand first' });
     lines.splice(r.from, end - r.from, ...body, ...(end < lines.length ? [eol] : ['']));
     return {};
   });

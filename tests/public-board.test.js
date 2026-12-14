@@ -174,7 +174,7 @@ test('board html refuses a card that looks like a secret and writes nothing', as
   const m = setup('## ToDo\n\n- [ ] Login — password: hunter2hunter2\n\n');
   const r = await cli(m, ['board', 'html', '--all', '--out', 'page.html']);
   assert.equal(r.code, 5);
-  assert.match(r.err, /Login/);
+  assert.match(r.err, /ToDo, card 1/);
   assert.doesNotMatch(r.err, /hunter2/);
   assert.ok(!fs.existsSync(join(m.code, 'page.html')));
 });
@@ -434,4 +434,39 @@ test('board: a flag without its value is an error; --out may be a folder', async
   assert.ok(!fs.existsSync(join(m.code, '--all')));
   const r = JSON.parse((await cli(m, ['--json', 'board', 'html', '--all', '--out', '.'])).text);
   assert.equal(r.file, join(m.code, 'public-board.html'));
+});
+
+test('--skip-column adds to Discarded; none drops the default', async () => {
+  const m = setup();
+  const cols = () => pub.settings(loadConfig(m.cfgFile), 'w').skipColumns;
+  await cli(m, ['board', 'setup', '--skip-column', 'Review']);
+  assert.deepEqual(cols(), ['Discarded', 'Review', 'Archive']);
+  await cli(m, ['board', 'setup', '--skip-column', 'none', '--skip-column', 'Review']);
+  assert.deepEqual(cols(), ['Review', 'Archive']);
+});
+
+test('a secret is never quoted, not even its first words', async () => {
+  const m = setup('## ToDo\n\n- [ ] password: hunter2222 for the box\n- [ ] [[Box note|password: hunter2222]]\n\n');
+  const html = await cli(m, ['board', 'html', '--all']);
+  const lint = await cli(m, ['board', 'lint', '--all']);
+  assert.equal(html.code, 5);
+  assert.doesNotMatch(html.err + lint.text, /hunter/);
+  assert.match(html.err, /ToDo, card 1; Box note/);
+  assert.match(lint.text, /ToDo, card 1.*secret/);
+});
+
+test('published keeps the url it knows, and a target without a name is an error', async () => {
+  const m = setup('## ToDo\n\n');
+  await cli(m, ['board', 'html', '--all']);
+  await cli(m, ['board', 'published', '--all', '--target', 'site', '--slug', 'x', '--url', 'https://example.com/b']);
+  await cli(m, ['board', 'published', '--all', '--target', 'site', '--slug', 'x']);
+  assert.equal(JSON.parse((await cli(m, ['--json', 'board', 'html', '--all'])).text).published[0].url, 'https://example.com/b');
+  assert.equal((await cli(m, ['board', 'published', '--all', '--slug', 'y', '--version', 'v', '--target'])).code, 2);
+});
+
+test('--out with a trailing slash is a folder, made when missing; a title may start with dashes', async () => {
+  const m = setup('## ToDo\n\n');
+  const r = JSON.parse((await cli(m, ['--json', 'board', 'html', '--all', '--out', 'new/sub/', '--title=--all hands--'])).text);
+  assert.equal(r.file, join(m.code, 'new', 'sub', 'public-board.html'));
+  assert.equal(r.title, '--all hands--');
 });

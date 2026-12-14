@@ -199,3 +199,42 @@ test('brain note status', async () => {
   assert.equal(await main(['--config', m.cfgFile, '--workspace', 'w', 'note', 'status', 'Export CSV', 'half', 'done'], { cwd: m.code, ...o }), 0, o.errText());
   assert.match(read(file), /## Status\nhalf done\n/);
 });
+
+const item = (m, body) => {
+  const file = join(m.vault, '10_Notes', 'Tasks', 'T.md');
+  write(file, `---\ntype: task\nstatus: todo\n---\n${body}`);
+  return file;
+};
+
+test('status never takes the sections after it: open code fence, underlined heading', () => {
+  const m = setup();
+  // a fence left open hides the headings after it: refused, nothing changed
+  for (const body of ['# T\n\n## Status\n```\nx\n\n## Log\n- kept\n', '# T\n\n## Status\n```\nx\n\n## Log\n```\ncode\n```\n']) {
+    const file = item(m, body);
+    const before = read(file);
+    assert.throws(() => notes.setStatus(m.ctx, 'T', 'new'), /bad-state/);
+    assert.equal(read(file), before);
+  }
+  const file = item(m, '# T\n\n## Status\nold\n\nLog\n---\n- kept\n');
+  notes.setStatus(m.ctx, 'T', 'new');
+  assert.ok(read(file).endsWith('## Status\nnew\n\nLog\n---\n- kept\n'), read(file));
+  // a closed block is replaced with the rest
+  const closed = item(m, '# T\n\n## Status\n```\nx\n```\n\n## Log\n- kept\n');
+  notes.setStatus(m.ctx, 'T', 'new');
+  assert.ok(read(closed).endsWith('## Status\nnew\n\n## Log\n- kept\n'), read(closed));
+});
+
+test('status refuses a text that would break the note', () => {
+  const m = setup();
+  item(m, '# T\n\n## Status\nold\n\n## Log\n');
+  for (const t of ['ok\n```\nopen', 'a <!-- brain:x -->', 'Log\n---']) assert.throws(() => notes.setStatus(m.ctx, 'T', t), /bad-state/, t);
+  notes.setStatus(m.ctx, 'T', 'ok\n```\nclosed\n```');
+});
+
+test('status on a CRLF note without the section or a last newline keeps CRLF', () => {
+  const m = setup();
+  const file = join(m.vault, '10_Notes', 'Tasks', 'T.md');
+  write(file, '---\r\ntype: task\r\n---\r\n# T\r\n\r\njust text');
+  notes.setStatus(m.ctx, 'T', 'new');
+  assert.ok(read(file).endsWith('just text\r\n\r\n## Status\r\nnew\r\n'), JSON.stringify(read(file)));
+});

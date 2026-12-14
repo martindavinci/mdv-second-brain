@@ -7,7 +7,7 @@ The CLI only writes a file. Publishing it is a step of yours, with the host's ow
 Every command below takes the scope: none for the cwd's project, `--project <p>`, or `--all` (every project on one page: only when the user wants that). Use the same one in all of them.
 
 ## First time
-1. `brain board setup` (with the user's agreement: it changes how cards are written). Ask once, together: the page's title, words that must never go out (`--lint-word`, repeatable), columns and tags to leave out besides `Discarded` and `#internal`.
+1. `brain board setup` (with the user's agreement: it changes how cards are written). Ask once, together: the page's title, words that must never go out (`--lint-word`, repeatable), columns (`--skip-column`) and tags (`--skip-tag`) to leave out besides `Discarded` and `#internal`, which stay out anyway.
 2. Clean the cards at the source, never the page: `brain board lint` lists what to fix. A card reads
 
    `- [ ] [[<note>|<title for others>]] — <one line of status> @{YYYY-MM-DD} #tag`

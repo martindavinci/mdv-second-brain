@@ -147,7 +147,7 @@ function collect(ctx, { project = null, settings: s = DEFAULTS, read = noteReade
       const status = board.laneStatus(name);
       const skipLane = s.skipColumns.some((c) => lower(c) === lower(name));
       const cards = [];
-      for (const c of board.cards(lane)) {
+      for (const [i, c] of board.cards(lane).entries()) {
         const note = read(c.link);
         const data = note ? note.data : {};
         if (want && !own && !(note && lower(note.project || '') === want)) continue;
@@ -157,7 +157,7 @@ function collect(ctx, { project = null, settings: s = DEFAULTS, read = noteReade
           hidden++;
           continue;
         }
-        const card = { ...parseCard(c.text), checked: c.checked };
+        const card = { ...parseCard(c.text), checked: c.checked, at: i + 1 };
         card.tags = card.tags.filter((t) => !covers(HIDDEN_TAGS, t));
         if (data.blocked === true && !card.tags.some((t) => lower(t) === 'blocked')) card.tags.push('blocked');
         cards.push(card);
@@ -212,13 +212,14 @@ function lint(lanes, s) {
   for (const l of lanes) {
     for (const c of l.cards) {
       const problems = lintCard(c, { done: l.done, words: s.lintWords });
-      if (problems.length) out.push({ card: problems[0].rule === 'secret' ? firstWords(c.title) : c.title || c.link || '(empty)', column: l.name, problems });
+      if (problems.length) out.push({ card: problems[0].rule === 'secret' ? placeOf(l, c) : c.title || c.link || '(empty)', column: l.name, problems });
     }
   }
   return out;
 }
 
-const firstWords = (s) => s.split(/\s+/).slice(0, 3).join(' ');
+// a card named without its text, which may be the secret
+const placeOf = (lane, c) => c.link || `${lane.name}, card ${c.at}`;
 const toFix = (n) => `${n} card${n === 1 ? '' : 's'} to fix`;
 
 // --- what was made and published, per project (or "*", the whole workspace), in .brain/ ---
@@ -255,7 +256,7 @@ const fingerprint = (lanes) => ({ hash: sha(lanes.map((l) => [l.name, l.cards.ma
 // Writes the page and remembers what it holds; `published` becomes true only through markPublished.
 function writePage(ctx, { project = null, settings: s, title, file, now = new Date() }) {
   const { lanes, hidden, colors } = collect(ctx, { project, settings: s });
-  const leaks = lanes.flatMap((l) => l.cards.filter(looksSecret).map((c) => `${firstWords(c.title)} (${l.name})`));
+  const leaks = lanes.flatMap((l) => l.cards.filter(looksSecret).map((c) => placeOf(l, c)));
   if (leaks.length) throw Object.assign(new Error('public-secret'), { cards: leaks });
   const scope = scopeOf(ctx.vault, project);
   const shown = title || scope.title || s.title || (project ? projectName(project) : 'Board');
@@ -292,6 +293,12 @@ function writePage(ctx, { project = null, settings: s, title, file, now = new Da
 // Where the page of a scope lives: [{ target, slug, version, url }].
 const places = (scope) => Object.entries(scope.published || {}).map(([target, p]) => ({ target, slug: p.slug, version: p.version, url: p.url }));
 
+// The address already kept for the same page.
+const known = (scope, target, slug) => {
+  const p = (scope.published || {})[target];
+  return p && p.slug === slug ? p.url : null;
+};
+
 // The last page made is now live at this address. One address belongs to one scope: the page of a project never takes
 // the place of the page of another, or of every project.
 function markPublished(vault, project, { target = 'artifact', slug, version = null, url = null, now = new Date() }) {
@@ -301,9 +308,10 @@ function markPublished(vault, project, { target = 'artifact', slug, version = nu
     if (key !== scopeKey(project) && p && p.slug === slug) throw Object.assign(new Error('public-page-taken'), { slug, project: x.project });
   }
   updateScope(vault, project, (x) => {
-    x.published = { ...(x.published || {}), [target]: { slug, version, url, at: now.toISOString(), hash: x.made.hash, cards: x.made.cards } };
+    x.published = { ...(x.published || {}), [target]: { slug, version, url: url || known(x, target, slug), at: now.toISOString(), hash: x.made.hash, cards: x.made.cards } };
   });
-  return { target, slug, version, url, at: now.toISOString() };
+  const p = scopeOf(vault, project).published[target];
+  return { target, slug, version, url: p.url, at: p.at };
 }
 
 // The page is gone from one place, or from all of them: the places forgotten.

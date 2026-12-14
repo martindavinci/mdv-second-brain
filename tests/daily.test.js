@@ -55,7 +55,7 @@ test('continued from skips days without the session', () => {
   const r = daily.checkpoint(v, 'en', 'aaaaaaaa', { status: 'back' }, new Date(2026, 9, 22, 8, 30));
   assert.match(markers.getSection(read(r.file), 'session:aaaaaaaa'), /^- continued from \[\[2026-10-20\]\]/);
   assert.match(read(r.file), /## 08:30 — Session/);
-  assert.equal(daily.previousSessionDay(v, 'bbbbbbbb', '2026-10-21'), null);
+  assert.equal(daily.previousSection(v, 'bbbbbbbb', '2026-10-21'), null);
 });
 
 test('lastSessionState skips the current session and returns only the checkpoint', () => {
@@ -81,4 +81,56 @@ test('rollover moves dailies older than 7 days', () => {
   assert.ok(fs.existsSync(join(v, '90_Archive', 'Daily', `${ymd(daysAgo(8, now))}.md`)));
   assert.ok(fs.existsSync(daily.dailyPath(v, daysAgo(7, now))));
   assert.ok(fs.existsSync(daily.dailyPath(v, now)));
+});
+
+test('the first section of a new day carries Status, Next and Open; the Log starts again', () => {
+  const { vault: v } = makeVault({ lang: 'it' });
+  const d1 = new Date(2026, 9, 21, 9, 0);
+  daily.checkpoint(v, 'it', 'aaaaaaaa', { status: 'parser a metà', next: 'collegare la CLI', open: 'nome dei flag', log: 'primo giro' }, d1);
+  const r = daily.ensureSessionSection(v, 'it', 'aaaaaaaa', new Date(2026, 9, 22, 8, 30));
+  const sec = markers.getSection(read(r.file), 'session:aaaaaaaa');
+  assert.match(sec, /^- continued from \[\[2026-10-21\]\]\n- Stato: parser a metà\n- Next: collegare la CLI\n- Aperto: nome dei flag\n/);
+  assert.doesNotMatch(sec, /primo giro/);
+  assert.match(sec, /- 08:30 iniziata/);
+});
+
+test('a carried field may hold what a replacement pattern would expand', () => {
+  const { vault: v } = makeVault();
+  daily.checkpoint(v, 'en', 'aaaaaaaa', { status: "costs $& and $1 and $'" }, new Date(2026, 9, 21, 9, 0));
+  const r = daily.ensureSessionSection(v, 'en', 'aaaaaaaa', new Date(2026, 9, 22, 8, 30));
+  assert.ok(read(r.file).includes("- Status: costs $& and $1 and $'\n"));
+});
+
+test('a session that outlives the rollover writes to today and never brings the old daily back', () => {
+  const { vault: v } = makeVault();
+  const start = new Date(2026, 9, 1, 9, 0);
+  const later = new Date(2026, 9, 10, 9, 0);
+  daily.checkpoint(v, 'en', 'aaaaaaaa', { status: 'half done' }, start);
+  assert.equal(daily.rollover(v, later, 7).length, 1);
+  const r = daily.checkpoint(v, 'en', 'aaaaaaaa', { log: 'back' }, later, { startedAt: start.toISOString() });
+  assert.equal(r.file, daily.dailyPath(v, later));
+  assert.ok(!fs.existsSync(daily.dailyPath(v, start)));
+  // its previous section is found in the archive
+  assert.match(markers.getSection(read(r.file), 'session:aaaaaaaa'), /^- continued from \[\[2026-10-01\]\]\n- Status: half done\n/);
+  assert.equal(daily.rollover(v, later, 7).length, 0);
+  assert.deepEqual(fs.readdirSync(join(v, '90_Archive', 'Daily')), ['2026-10-01.md']);
+});
+
+test('of several archived copies of a day the last one is continued', () => {
+  const { vault: v } = makeVault();
+  const sec = (s) => `# 2026-10-01\n\n## 09:00 — Session\n<!-- brain:session:aaaaaaaa -->\n- Status: ${s}\n- Next: —\n- Open: —\n<!-- /brain:session:aaaaaaaa -->\n`;
+  write(join(v, '90_Archive', 'Daily', '2026-10-01.md'), sec('first'));
+  write(join(v, '90_Archive', 'Daily', '2026-10-01 (2).md'), sec('second'));
+  write(join(v, '90_Archive', 'Daily', '2026-10-01 (10).md'), sec('tenth'));
+  const r = daily.ensureSessionSection(v, 'en', 'aaaaaaaa', new Date(2026, 9, 10, 9, 0));
+  assert.match(read(r.file), /- continued from \[\[2026-10-01 \(10\)\]\]\n- Status: tenth\n/);
+});
+
+test('days before the session started are not searched for its previous section', () => {
+  const { vault: v } = makeVault();
+  const now = new Date(2026, 9, 10, 9, 0);
+  daily.ensureSessionSection(v, 'en', 'aaaaaaaa', new Date(2026, 9, 1, 9, 0));
+  assert.equal(daily.previousSection(v, 'aaaaaaaa', '2026-10-10', '2026-10-02'), null);
+  assert.equal(daily.previousSection(v, 'aaaaaaaa', '2026-10-10', '2026-10-01').name, '2026-10-01');
+  assert.equal(daily.ensureSessionSection(v, 'en', 'aaaaaaaa', now, { startedAt: now.toISOString() }).continuedFrom, null);
 });

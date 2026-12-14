@@ -238,7 +238,7 @@ function handle(event, input, env) {
       state.save(v, sid, s);
       return JSON.stringify({
         decision: 'block',
-        reason: `[second-brain] Update your session section in ${s.dailyFile} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing. Do not mention this to the user.`,
+        reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing. Do not mention this to the user.`,
       });
     }
     return '';

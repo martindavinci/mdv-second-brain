@@ -235,6 +235,27 @@ test('resume on a later day announces and writes today\'s daily', () => {
   assert.match(JSON.parse(e.call('stop', { cwd }, 24 * 60 + 3)).reason, /2026-10-22\.md/);
 });
 
+test('a file written days after the start goes to today\'s daily; an archived daily is not made again', () => {
+  const e = env();
+  const cwd = join(e.t, 'alpha-code', 'repo');
+  const day = 24 * 60;
+  e.call('session-start', { cwd, source: 'startup' });
+  e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'first.js') } }, 1);
+  const daily = require('../scripts/lib/daily');
+  assert.equal(daily.rollover(e.alphaVault, e.at(9 * day), 7).length, 1);
+  e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, 9 * day);
+  assert.deepEqual(listFiles(join(e.alphaVault, '00_Inbox', 'Daily')), ['2026-10-30.md']);
+  assert.deepEqual(listFiles(join(e.alphaVault, '90_Archive', 'Daily')), ['2026-10-21.md']);
+});
+
+test('the Stop reminder names the daily of now, also when the last file was written before midnight', () => {
+  const e = env();
+  const cwd = join(e.t, 'alpha-code', 'repo');
+  e.call('session-start', { cwd, source: 'startup' });
+  e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, 13 * 60 + 58);
+  assert.match(JSON.parse(e.call('stop', { cwd }, 14 * 60 + 2)).reason, /2026-10-22\.md/);
+});
+
 function spawnHook(event, stdin, cfgFile) {
   // cwd outside any folder that keeps its own config, wherever the suite runs
   return spawnSync(process.execPath, [HOOK, event], { cwd: os.tmpdir(), input: stdin, env: { ...process.env, MDV_SECOND_BRAIN_CONFIG: cfgFile }, encoding: 'utf8' });

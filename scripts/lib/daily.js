@@ -8,27 +8,48 @@ const lock = require('./lock');
 const { ymd, parseYmd } = require('./names');
 
 const dailyDir = (vault) => path.join(vault, '00_Inbox', 'Daily');
+const archiveDir = (vault) => path.join(vault, '90_Archive', 'Daily');
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const sid8 = (sid) => String(sid).slice(0, 8);
 const CHECKPOINT = /^- (Status|Stato|Next|Open|Aperto):/i;
+// the field of a checkpoint line whatever the vault's language
+const FIELDS = { status: 'status', stato: 'status', next: 'next', open: 'open', aperto: 'open' };
+const fieldOf = (line) => {
+  const m = CHECKPOINT.exec(line);
+  return m ? FIELDS[m[1].toLowerCase()] : null;
+};
 
 function dailyPath(vault, date) {
   return path.join(dailyDir(vault), `${ymd(date)}.md`);
 }
 
-// The most recent daily before `beforeYmd` (only 00_Inbox/Daily, never the archive) that holds this session's section.
-function previousSessionDay(vault, sid, beforeYmd) {
+// This session's most recent section before `beforeYmd`: { name, body }, name = the daily's note name. The archive is
+// looked at too (a session resumed after its daily was rolled over); of the copies of one day the last is the newest.
+// Days before `fromYmd` (the one the session started) are not read.
+function previousSection(vault, sid, beforeYmd, fromYmd = '') {
   const marker = `session:${sid8(sid)}`;
-  for (const f of dailyFiles(vault)) {
-    const day = f.replace(/\.md$/, '');
-    if (day >= beforeYmd) continue;
-    if (markers.hasSection(fs.readFileSync(path.join(dailyDir(vault), f), 'utf8'), marker)) return day;
+  const found = [];
+  for (const dir of [dailyDir(vault), archiveDir(vault)]) {
+    let files = [];
+    try {
+      files = fs.readdirSync(dir);
+    } catch {}
+    for (const f of files) {
+      const m = /^(\d{4}-\d{2}-\d{2})(?: \((\d+)\))?\.md$/.exec(f);
+      if (m && m[1] < beforeYmd && m[1] >= fromYmd) found.push({ file: path.join(dir, f), day: m[1], n: Number(m[2] || 1) });
+    }
+  }
+  found.sort((x, y) => y.day.localeCompare(x.day) || y.n - x.n);
+  for (const f of found) {
+    const body = markers.getSection(fs.readFileSync(f.file, 'utf8'), marker);
+    if (body !== null && body !== undefined) return { name: path.basename(f.file, '.md'), body };
   }
   return null;
 }
 
 // This session's section in the daily of `date` (the day of the write, not the day the session started). A section
-// opened on a later day than the session's previous one starts with a back-link to it.
+// opened on a later day than the session's previous one starts with a back-link to it and carries its Status, Next and
+// Open: the state is still true, only the Log starts again.
 function ensureSessionSection(vault, lang, sid, date, { startedAt } = {}) {
   const day = new Date(date);
   const file = dailyPath(vault, day);
@@ -39,13 +60,21 @@ function ensureSessionSection(vault, lang, sid, date, { startedAt } = {}) {
     let text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : templates.fill(templates.load(lang, 'daily.md'), { date: ymd(day) });
     if (markers.hasSection(text, marker)) return { file, marker, continuedFrom: null };
     const start = startedAt && ymd(new Date(startedAt)) === ymd(day) ? new Date(startedAt) : day;
-    const continuedFrom = previousSessionDay(vault, sid, ymd(day));
+    const previous = previousSection(vault, sid, ymd(day), startedAt ? ymd(new Date(startedAt)) : undefined);
     const [heading, ...rest] = templates.fill(templates.load(lang, 'session.md'), { time: hhmm(start) }).replace(/\n+$/, '').split('\n');
-    if (continuedFrom) rest.unshift(`- continued from [[${continuedFrom}]]`);
+    if (previous) {
+      const fields = previous.body.split('\n').filter((l) => CHECKPOINT.test(l));
+      rest.forEach((l, i) => {
+        const key = fieldOf(l);
+        const own = key && fields.find((x) => fieldOf(x) === key);
+        if (own) rest[i] = own;
+      });
+      rest.unshift(`- continued from [[${previous.name}]]`);
+    }
     if (!text.endsWith('\n')) text += '\n';
     text += `\n${heading}\n${markers.open(marker)}\n${rest.join('\n')}\n${markers.close(marker)}\n`;
     fs.writeFileSync(file, text);
-    return { file, marker, continuedFrom };
+    return { file, marker, continuedFrom: previous ? previous.name : null };
   });
 }
 
@@ -114,12 +143,12 @@ function rollover(vault, now = new Date(), days = 7) {
     const d = parseYmd(f);
     if (!d || Math.round((today - d.getTime()) / 86400000) <= days) continue;
     // same date already archived (a session resumed days later): keep both files
-    let dest = path.join(vault, '90_Archive', 'Daily', f);
-    for (let n = 2; fs.existsSync(dest); n++) dest = path.join(vault, '90_Archive', 'Daily', f.replace(/\.md$/, ` (${n}).md`));
+    let dest = path.join(archiveDir(vault), f);
+    for (let n = 2; fs.existsSync(dest); n++) dest = path.join(archiveDir(vault), f.replace(/\.md$/, ` (${n}).md`));
     git.moveFile(path.join(dailyDir(vault), f), dest);
     moved.push(dest);
   }
   return moved;
 }
 
-module.exports = { dailyPath, ensureSessionSection, previousSessionDay, checkpoint, lastSessionState, rollover, sessionsIn, sid8 };
+module.exports = { dailyPath, ensureSessionSection, previousSection, checkpoint, lastSessionState, rollover, sessionsIn, sid8 };

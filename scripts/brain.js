@@ -936,7 +936,7 @@ function cmdAttention(env, sub, args) {
   try {
     return attentionCommand(env, sub, args);
   } catch (e) {
-    const err = e instanceof CliError ? e : ERRORS[e.message] ? ERRORS[e.message](e) : e;
+    const err = e instanceof CliError ? e : ERRORS[e.message] ? ERRORS[e.message](e, env.now) : e;
     logOnce(path.join(path.dirname(env.cfgFile), 'error.log'), `attention --refresh: ${(err && err.message) || err}`);
     return undefined;
   }
@@ -1223,7 +1223,7 @@ const ERRORS = {
   'name-taken': (e) => new CliError(6, `name taken: ${e.file}`),
   'not-found': () => new CliError(2, 'not found'),
   'not-an-item': () => new CliError(2, 'not a task or issue, and no card on a board'),
-  claimed: (e) => new CliError(9, `claimed by ${e.by} until ${hhmmOf(e.until)}: ${e.file} — wait, or ask the agent that holds it to release it`),
+  claimed: (e, now) => new CliError(9, `claimed by ${e.by} until ${hhmmOf(e.until, now)}: ${e.file} — wait, or ask the agent that holds it to release it`),
   protected: () => new CliError(2, 'refused: generated files, boards, Home.md and the archive are not edited by note commands'),
   'no-match': (e) => new CliError(2, `no ${e.open && e.open.length ? 'open checkbox' : 'line'} matches "${e.query}"${e.open && e.open.length ? `; open: ${e.open.join('; ')}` : ''}`),
   ambiguous: (e) => new CliError(2, `several lines match "${e.query}": ${e.matches.join('; ')} — give more of the text`),
@@ -1254,7 +1254,7 @@ const ERRORS = {
   'invalid-attention': (e) => new CliError(2, `invalid attention block for workspace ${e.ws}: ${e.detail}`),
   'unknown-item': (e) => new CliError(2, `no item ${e.id} in the queue: brain attention lists them`),
   'not-a-question': (e) => new CliError(2, `attention done is only for questions: a ${e.kind} item leaves the queue once it is solved; snooze it instead`),
-  'resource-claimed': (e) => new CliError(9, `${e.name} is held by ${e.holder} since ${hhmmOf(e.since)}${e.note ? ` (${e.note})` : ''} — wait, or ask that session or the user to release it`),
+  'resource-claimed': (e, now) => new CliError(9, `${e.name} is held by ${e.holder} since ${hhmmOf(e.since, now)}${e.note ? ` (${e.note})` : ''} — wait, or ask that session or the user to release it`),
   'empty-question': () => new CliError(2, 'empty question'),
   'bad-question-status': () => new CliError(2, 'bad --status: answered | superseded | changes-released'),
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
@@ -1395,7 +1395,7 @@ async function main(argv, io = {}) {
     }
     return 0;
   } catch (e) {
-    const err = e instanceof CliError ? e : ERRORS[e.message] ? ERRORS[e.message](e) : /^scan-failed/.test(e.message) ? new CliError(5, `${e.message} — cannot scan for secrets, nothing committed`) : notWritable(e);
+    const err = e instanceof CliError ? e : ERRORS[e.message] ? ERRORS[e.message](e, io.now) : /^scan-failed/.test(e.message) ? new CliError(5, `${e.message} — cannot scan for secrets, nothing committed`) : notWritable(e);
     if (!err) {
       stderr.write(`error: ${e.message}\n`);
       return 1;

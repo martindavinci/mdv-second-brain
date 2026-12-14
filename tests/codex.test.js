@@ -229,6 +229,8 @@ test('the other places for the board ship with both skills, named by the board p
   assert.equal(read('codex/skills/second-brain/places.md'), places);
   assert.match(read('skills/second-brain/board.md'), /`places\.md`/);
   for (const s of ['Trello', 'Discord', 'Telegram', 'Slack', 'Google Sheets', 'Apps Script', 'Cloudflare', '--target', 'environment variable']) assert.ok(places.includes(s), s);
+  // an address kept in plain text is never a secret one
+  assert.match(places, /never a webhook or an API address/);
   // the fields it tells the agent to read are the ones the page has
   const html = require('../scripts/lib/publicpage').render({ title: 't', lang: 'en', accent: '#000000', updated: '2026-06-01', doneMax: 1, staleDays: 1, colors: {}, lanes: [] });
   assert.match(html, /<script type="application\/json" id="data">/);

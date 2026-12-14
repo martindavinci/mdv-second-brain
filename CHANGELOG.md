@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.1 — 2026-12-14
 
 - **Other places for the board**: `places.md`, next to the skill, gives the agent starting points for publishing the filtered cards where the team already is (a Discord, Telegram or Slack message edited in place, Trello, Google Sheets, Google Apps Script, a Cloudflare Worker, a host of yours) and the rules that hold for all of them: only what is on the page, keys from the environment, one address per place. Ideas, not commands: the plugin has no code for them.
 

@@ -172,6 +172,17 @@ function nameTaken(name, file) {
 // new note from it on every sync): such a card shows the name only, the note keeps the title.
 const cardLink = (name, title) => (title && title !== name && !/[[\]|]/.test(title) ? `[[${name}|${title}]]` : `[[${name}]]`);
 
+// A new card. With the workspace's public board on (`brain board setup`) it is born in the public format: the title as
+// alias, also when it is the note's name, and the day it entered its lane.
+function cardText(ctx, name, title) {
+  if (!ctx.publicCards) return cardLink(name, title);
+  const shown = title || name;
+  return board.setDate(/[[\]|]/.test(shown) ? `[[${name}]]` : `[[${name}|${shown}]]`, today(ctx));
+}
+
+// A card that changed lane: its date follows when the public board is on.
+const movedText = (ctx, text) => (ctx.publicCards ? board.setDate(text, today(ctx)) : text);
+
 function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
   const day = today(ctx);
@@ -254,17 +265,22 @@ function syncFromBoard(ctx) {
         }
         if (name && !file) name = name.split('/').pop();
         let title = null;
+        // the dates and tags that end a typed card stay on the card, out of the note's name
+        let meta = '';
         if (!name) {
+          // a note made from this text before 0.10 (slashes dropped) is the same note
+          file = lookup(idx, card.text);
+          let typed = card.text;
+          if (!file) ({ title: typed, meta } = board.splitMeta(card.text));
           try {
-            title = titleText(card.text);
+            title = titleText(typed);
           } catch {}
           try {
-            name = noteName(card.text);
+            name = noteName(typed);
           } catch {
             continue;
           }
-          // a note made from this text before 0.10 (slashes dropped) is the same note
-          file = lookup(idx, card.text);
+          file = file || lookup(idx, typed);
           if (file && !ITEM_KINDS.includes(kindOf(file, readNote(file).data))) {
             name = `${name} (task)`;
             file = idx.get(lower(name)) || null;
@@ -290,10 +306,12 @@ function syncFromBoard(ctx) {
         }
         const canon = nameOf(file);
         const note = readNote(file);
-        if (note.data.status !== status) res.statusChanged++;
+        const moved = note.data.status !== status;
+        if (moved) res.statusChanged++;
         if (applyStatus(ctx, note, status)) writeNote(ctx, file, note);
         // point the card at the note's real name, keeping any alias or text after the link
-        const text = card.link ? card.text.replace(/\[\[[^\]|#]+/, `[[${canon}`) : cardLink(canon, title);
+        let text = card.link ? card.text.replace(/(?<![@!])\[\[[^\]|#]+/, () => `[[${canon}`) : cardLink(canon, title) + meta;
+        if (moved || (!card.link && ctx.publicCards && !board.DATE.test(text))) text = movedText(ctx, text);
         lane.lines[card.index] = board.cardLine({ checked: status === 'completed', text });
         seen.add(lower(canon));
         const project = projectOfNote(file, note.data);
@@ -316,7 +334,7 @@ function syncFromBoard(ctx) {
     const status = note.data.status;
     if (!board.STATUSES.includes(status) || !ITEM_KINDS.includes(kindOf(file, note.data))) continue;
     const target = boardEntry(ctx, list, projectOfNote(file, note.data));
-    board.appendCard(board.ensureStatusLane(target.B, status), { checked: status === 'completed', text: `[[${canon}]]` });
+    board.appendCard(board.ensureStatusLane(target.B, status), { checked: status === 'completed', text: cardText(ctx, canon, note.data.title) });
     seen.add(lower(canon));
     res.cardsAdded++;
   }
@@ -356,7 +374,7 @@ function addItem(ctx, kind, { title, project, feature, status = 'todo', todo }) 
   const link = todo ? todoLink(ctx, todo) : undefined;
   const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link });
   const list = openBoards(ctx);
-  board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardLink(name, text) });
+  board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardText(ctx, name, text) });
   saveBoards(list);
   afterWrite(ctx);
   return { name, file, title: text };
@@ -449,7 +467,7 @@ function moveCardOnly(ctx, file, note, kind, status) {
       }
       if (!hit || board.laneStatus(hit.lane.title) === status) break;
       const lines = hit.lane.lines.splice(hit.c.index, board.cardSpan(hit.lane, hit.c.index) - hit.c.index);
-      lines[0] = board.cardLine({ checked: status === 'completed', text: hit.c.text });
+      lines[0] = board.cardLine({ checked: status === 'completed', text: movedText(ctx, hit.c.text) });
       board.appendCardLines(board.ensureStatusLane(pb.B, status), lines);
       moved++;
     }
@@ -500,7 +518,7 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   const list = openBoards(ctx);
   const removed = removeCards(list, canon);
   const lines = removed ? removed.lines.slice() : [board.cardLine({ checked: false, text: `[[${canon}]]` })];
-  const text = removed ? removed.text : `[[${canon}]]`;
+  const text = !removed ? cardText(ctx, canon, note.data.title) : note.data.status === status ? removed.text : movedText(ctx, removed.text);
   lines[0] = board.cardLine({ checked: status === 'completed', text });
   board.appendCardLines(board.ensureStatusLane(boardEntry(ctx, list, projectOfNote(file, note.data)).B, status), lines);
   saveBoards(list);
@@ -663,7 +681,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 }
 
 module.exports = {
-  KINDS, ITEM_KINDS, planItem, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, todoLink, itemFiles, readNote, writeNote,
+  KINDS, ITEM_KINDS, planItem, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, todoLink, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

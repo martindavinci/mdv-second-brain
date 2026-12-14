@@ -44,6 +44,7 @@ function sessionContext(env, ws, sid, cwd) {
     s.seenResources = held.sig;
     state.save(v, sid, s);
     const ctx = { vault: v, boardFile: path.join(v, boardPathFor(cfg, ws)), lang };
+    o.publicBoardLine = boardReminder(cfg, ws, ctx);
     const items = tasks.listItems(ctx, { status: 'in-progress' }).sort((a, b) => (b.project === o.project) - (a.project === o.project));
     o.inProgress = items.map((i, k) => {
       if (k >= 5) return i;
@@ -84,6 +85,12 @@ function sessionContext(env, ws, sid, cwd) {
   // Codex runs none of Claude Code's plugins or settings hooks
   if (env.host !== 'codex') o.others = require('./lib/neighbours').find({ home: env.home, cwd });
   return buildSessionContext(o);
+}
+
+// The page others read of the board is behind it (only when one was published; one file read otherwise).
+function boardReminder(cfg, ws, ctx) {
+  if (!fs.existsSync(path.join(ctx.vault, '.brain', 'public-board.json'))) return null;
+  return require('./lib/publicboard').reminder(cfg, ws, ctx);
 }
 
 // The resources held by other holders: one line (or null) and a signature to notice a change.
@@ -236,9 +243,10 @@ function handle(event, input, env) {
       if (!s || !state.shouldBlock(s, state.cliLastWrite(v, sid), now, cfg.stopThresholdMinutes)) continue;
       s.lastBlockAt = now.toISOString();
       state.save(v, sid, s);
+      const behind = boardReminder(cfg, ws, { vault: v, boardFile: path.join(v, require('./lib/config').boardPathFor(cfg, ws)), lang: vault.languageFor(cfg, ws) });
       return JSON.stringify({
         decision: 'block',
-        reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing. Do not mention this to the user.`,
+        reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing.${behind ? ` ${behind}.` : ''} Do not mention this to the user.`,
       });
     }
     return '';

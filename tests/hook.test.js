@@ -256,6 +256,25 @@ test('the Stop reminder names the daily of now, also when the last file was writ
   assert.match(JSON.parse(e.call('stop', { cwd }, 14 * 60 + 2)).reason, /2026-10-22\.md/);
 });
 
+test('a published board that changed is named at the start and in the Stop reminder, and only then', () => {
+  const e = env();
+  const cwd = join(e.t, 'alpha-code', 'repo');
+  const pub = require('../scripts/lib/publicboard');
+  const plan = join(e.alphaVault, '00_Inbox', 'Plan.md');
+  const touch = (min) => e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, min);
+  assert.doesNotMatch(ctxOf(e.call('session-start', { cwd, source: 'startup' })), /public board/);
+  const ctx = { vault: e.alphaVault, boardFile: plan, lang: 'en' };
+  write(plan, read(plan).replace('## ToDo\n', '## ToDo\n\n- [ ] Alpha\n'));
+  pub.writePage(ctx, { settings: pub.DEFAULTS });
+  pub.markPublished(e.alphaVault, null, { slug: 's-1', version: 'v1', now: e.at(0) });
+  touch(1);
+  assert.doesNotMatch(JSON.parse(e.call('stop', { cwd }, 2)).reason, /public board/);
+  write(plan, read(plan).replace('Alpha', 'Alpha two'));
+  touch(3);
+  assert.match(JSON.parse(e.call('stop', { cwd }, 4)).reason, /public board: changed since it was published on 2026-10-21/);
+  assert.match(ctxOf(e.call('session-start', { cwd, source: 'resume' }, 5)), /public board: changed since/);
+});
+
 function spawnHook(event, stdin, cfgFile) {
   // cwd outside any folder that keeps its own config, wherever the suite runs
   return spawnSync(process.execPath, [HOOK, event], { cwd: os.tmpdir(), input: stdin, env: { ...process.env, MDV_SECOND_BRAIN_CONFIG: cfgFile }, encoding: 'utf8' });

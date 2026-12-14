@@ -47,9 +47,29 @@ function serializeBoard(b) {
   return out.join(b.eol || '\n');
 }
 
+// The note a card points to; a date the Kanban plugin keeps as a link (`@[[2026-06-01]]`) and an embed are not one.
+const LINK = /(?<![@!])\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/;
+
 function linkOf(text) {
-  const m = /\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/.exec(text);
+  const m = LINK.exec(text);
   return m ? m[1].trim() : null;
+}
+
+const DATE = /@\{(\d{4}-\d{2}-\d{2})\}|@\[\[(\d{4}-\d{2}-\d{2})\]\]/;
+// an Obsidian tag holds at least one character that is not a digit ("#12" is a number)
+const TAG = '#(?=[\\p{L}\\p{N}_/-]*[\\p{L}_/-])[\\p{L}\\p{N}_/-]+';
+const TRAILING = new RegExp(`^(.*?\\S)((?:\\s+(?:@@?\\{[^}]*\\}|@\\[\\[[^\\]]*\\]\\]|${TAG}))+)\\s*$`, 'u');
+
+// "New shop @{2026-06-01} #fix" → the title and the dates and tags that end the card.
+function splitMeta(text) {
+  const m = TRAILING.exec(text);
+  return m ? { title: m[1], meta: m[2] } : { title: text, meta: '' };
+}
+
+// The card with this date (`@{YYYY-MM-DD}`): the one it has is replaced where it is, else it goes at the end.
+function setDate(text, day) {
+  if (!DATE.test(text)) return `${text.trimEnd()} @{${day}}`;
+  return text.replace(DATE, (all) => (all.startsWith('@{') ? `@{${day}}` : `@[[${day}]]`));
 }
 
 function cards(lane) {
@@ -136,4 +156,5 @@ function emptyArchiveBoard() {
 module.exports = {
   LANES, STATUSES, emptyBoard, emptyArchiveBoard, parseBoard, serializeBoard, cards, laneStatus, findLaneByStatus,
   appendCard, appendCardLines, ensureLane, ensureStatusLane, removeCardByLink, cardLine, linkOf, cardSpan,
+  LINK, DATE, TAG, splitMeta, setDate,
 };

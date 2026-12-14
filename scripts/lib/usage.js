@@ -73,6 +73,18 @@ const FLAGS = {
   'project rename': { usage: 'brain project rename <project> <new name>', flags: { 'dry-run': 'print the moves, change nothing' } },
   'project split': { usage: 'brain project split <project> (a board of its own)', flags: {} },
   'project merge': { usage: 'brain project merge <project> (back to the main board)', flags: {} },
+  'board setup': {
+    usage: 'brain board setup (cards from now on are written for others too: title as alias, date of the last lane change)',
+    flags: {
+      title: '<text> the page\'s title', lang: '<code> the language of the page\'s own words (default: the vault\'s; en and it exist)', accent: '<#rrggbb> the page\'s colour',
+      'done-max': '<n> done cards shown before "Show all" (default 12)', 'stale-days': '<n> in progress without news for n days (default 14)',
+      'skip-column': '<column> never published (repeatable; replaces the list: Discarded, Archive)', 'skip-tag': '<tag> cards with it are never published (repeatable; replaces the list: internal)',
+      'lint-word': '<word> a word lint reports (repeatable; replaces the list; none empties a list)', off: 'back to plain cards, settings dropped',
+    },
+  },
+  'board html': { usage: 'brain board html (one page with the cards others may see; the project is the cwd\'s)', flags: { project: '<project> only its cards', all: 'the cards of every project', title: '<text> the page\'s title, remembered', out: '<file> (default .brain/public-board.html in the vault)' } },
+  'board lint': { usage: 'brain board lint (cards of the page with hashes, paths, emails, your words, no alias or date)', flags: { project: '<project> only its cards', all: 'the cards of every project' } },
+  'board published': { usage: 'brain board published --slug <slug> --version <version> (the last page made is live there)', flags: { slug: '<slug> the artifact', version: '<version> the version the publish returned', project: '<project> whose page', all: 'the page of every project', forget: 'the artifact is gone: the next publish makes a new one' } },
   'postmortem add': { usage: 'brain postmortem add "<title>"', flags: { project: ADD.project } },
   bootstrap: { usage: 'brain bootstrap', flags: { 'dry-run': 'print the plan, change nothing' } },
   plugins: { usage: 'brain plugins [<id> …]', flags: { 'dry-run': 'print what would be installed' } },

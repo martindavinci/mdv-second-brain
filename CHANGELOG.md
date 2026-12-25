@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0 — 2026-12-25
+
+- **A brain that is off says so**: a session opened in a folder no workspace is mapped to, with a known vault inside it or next to it (a parent folder of repos with the vault among them), gets one line with the `brain workspace map` command. At most once a week per folder, never in an ignored folder, a drive root or the home; when the vaults are several they are not named.
+- **A vault that cannot be reached** (a drive not connected) gets one line at session start instead of silence. The log gets one line while it lasts, not a stack at every event, and the context comes at the first prompt after the vault is back. The CLI says "vault not reachable" (exit 8) and how to change its folder; `brain workspace list` marks it.
+- **`brain health` shows the hooks' errors** of the last 14 days, grouped with how many times and when last; the ones about another workspace's vault are only counted.
+- **After a compaction or a resume a session gets its own checkpoint back**: until now it got the last one of another session. New: `brain checkpoint --facts "<text>"` (or `--facts-file`) keeps what cannot be found again — paths, live commits, rules in force — and it comes back with it. At most 1500 characters, replaced each time, never in git.
+- **Written is not tried**: `brain task|issue stage "<Name>" written|built|tested|live`, with `--proof` needed from `tested` on and kept in the Log. Lists and the session context show it, and `done` says when the stage is below `tested`.
+- **Changes made by shell commands count** (Claude Code): at the end of a turn the Stop hook asks git what changed in the repo of the folder and in the repos the turn's commands name, so work done with scripts gets the checkpoint reminder too. A checkpoint made after the change is enough; a turn without shell commands asks nothing. Commands run inside a subagent are not seen.
+- **`brain distil` knows more places**: `--target <name> --path <folder> --when "<which lessons>"` adds a destination of yours, such as the source of a plugin or a folder of skills, for the workspace or for all (`--all`); an installed plugin copy is refused, since the next update replaces it. It also shows which destinations another agent holds now, and the lessons much the same that another session asked about in the last day, so that parallel sessions do not write the same one twice.
+
 ## 0.13.1 — 2026-12-14
 
 - **Other places for the board**: `places.md`, next to the skill, gives the agent starting points for publishing the filtered cards where the team already is (a Discord, Telegram or Slack message edited in place, Trello, Google Sheets, Google Apps Script, a Cloudflare Worker, a host of yours) and the rules that hold for all of them: only what is on the page, keys from the environment, one address per place. Ideas, not commands: the plugin has no code for them.

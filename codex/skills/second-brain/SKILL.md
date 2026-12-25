@@ -15,7 +15,7 @@ CLI: `node "<plugin root>/scripts/brain.js" <command>` — written `brain <comma
 - The board for people without the vault ("pubblica la board"), or a `public board: changed` line: `board.md`.
 
 ## While you work (level 1, no commit)
-- Your daily section: only via `brain checkpoint --status "…" --next "…" --open "…" --log "…"` (any one is enough; ≤ 600 chars), at each meaningful step.
+- Your daily section: only via `brain checkpoint --status "…" --next "…" --open "…" --log "…"` (any one is enough; ≤ 600 chars), at each meaningful step. In long work also `--facts "…"` (≤ 1500 chars, replaced each time): paths, live commits, rules in force; it comes back after a compaction.
 - Active task or issue: `brain note status "<Name>" "<text>"` (replaces its state, ≤ 600 chars: the one part of a card you rewrite); TODO checkboxes and Log with `brain note tick|append|verify`. Not with scripts; sections keep the vault's language (`Stato`, not `Status`, in an Italian one).
 - Intake: what the user plans, lists or asks for later → `brain task add "<Name>" [--feature "<Feature>"]` now (from a note checkbox: `--todo "<Note>"`); started → `task move "<Name>" in-progress`; finished and verified → `task done "<Name>" [--commit <sha>]`; dropped → `task discard "<Name>" --reason "<why>"`. Any board card moves this way. Changelog-worthy work always gets a card. A decided to-do ("dopo fai X", a list of things to do) is a task; a maybe ("più avanti", "sarebbe bello") is an idea.
 - Actionable bug or problem → always `brain issue add "<Name>"`. One ordinary bug = one issue, no duplicate task. Unconfirmed ones stay in the daily log.
@@ -24,12 +24,13 @@ CLI: `node "<plugin root>/scripts/brain.js" <command>` — written `brain <comma
 - `name taken` → a more specific name, never ask.
 - Ideas → `brain idea add "<text>"`, never a card. Decided → `task add …` + `idea promote <id> --to "<Name>"`; dropped → `idea discard <id>`.
 - Spec/plan files written in chat → summary in the feature note (with the path), TODOs in the task; never a full copy.
+- Written is not tried: `brain task stage "<Name>" written|built|tested|live`; from `tested` on `--proof "<what shows it>"`, never without having seen it.
 - Long work: `brain step start "<step>"`/`step end` (`timeline`). Shared resources (build machine, device): `brain claim|release <name>`; exit 9: wait or ask.
 
 ## When a piece is done (level 2)
 Triggers: task completed, bug fixed, decision taken, the user says a part is done, `/brain distill` or `$second-brain distill`.
 1. Move the card, if the work has one (`brain task|issue done "<Name>"`).
-2. Distil what lasts, following the vault's WORKFLOW.md (`brain distil "<lesson>"` helps):
+2. Distil what lasts, following the vault's WORKFLOW.md (`brain distil "<lesson>"` shows duplicates, destinations and who is placing the same lesson; `distil --target` adds the source of a plugin or skill, only when the user says where it is):
    - feature note in the project's `Features/` (`brain feature add` when missing): implementation table ✅🟡❌🔒, rules, lessons; `lifecycle` proposed | available | retired, never "completed";
    - project knowledge (architecture, build, conventions, gotchas) → hub `20_Projects/<p>.md` (`brain project add <p>`); past the hub budget → `<p> — <Topic>.md` in `20_Projects/<p>/`, linked from it;
    - post mortem → a new `brain postmortem add "<title>"` (never append to an older post mortem), every section filled, lessons also into the feature;

@@ -43,7 +43,7 @@ function context(ctx, project, { notes = [] } = {}) {
   const active = all.filter((i) => i.status === 'in-progress' || i.status === 'todo');
   if (active.length) {
     out.push('work:');
-    for (const i of active.slice(0, 10)) out.push(clip(`- ${i.name} [${i.status}]${i.blocked ? ' 🔒' : ''}${!p && i.project ? ` (${i.project})` : ''} — ${firstStateLine(tasks.readNote(i.file).body)}`, 180));
+    for (const i of active.slice(0, 10)) out.push(clip(`- ${i.name} [${i.status}${i.stage ? ` · ${i.stage}` : ''}]${i.blocked ? ' 🔒' : ''}${!p && i.project ? ` (${i.project})` : ''} — ${firstStateLine(tasks.readNote(i.file).body)}`, 180));
     if (active.length > 10) out.push(`+${active.length - 10} more (task list --project ${p || ''})`.replace(' --project )', ')'));
   }
   const bugs = all.filter((i) => i.kind === 'issue' && i.status !== 'completed' && i.status !== 'discarded').length;

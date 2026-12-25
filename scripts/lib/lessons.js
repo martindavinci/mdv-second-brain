@@ -122,7 +122,7 @@ function targetFiles(target, max = 200) {
 }
 
 // What an agent writes there is lost at the next update of the plugin.
-const isPluginCopy = (p, home) => ['cache', 'marketplaces'].some((d) => require('./paths').isInside(p, path.join(home, '.claude', 'plugins', d)));
+const isPluginCopy = (p, home) => ['.claude/plugins/cache', '.claude/plugins/marketplaces', '.codex/plugins/cache'].some((d) => require('./paths').isInside(p, path.join(home, d)));
 
 // --- the lessons other sessions are placing now ---
 

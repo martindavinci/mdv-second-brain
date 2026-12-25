@@ -61,13 +61,31 @@ test('group: one entry per message, stacks left out, old ones dropped, the lates
 test('health groups the hook errors and only counts the ones about another workspace', async () => {
   const m = makeVault();
   const cfg = loadConfig(m.cfgFile);
-  cfg.workspaces.other = { paths: [], vault: join(m.t, 'secret-client'), language: 'en' };
+  // the other vault's folder starts with this one's
+  cfg.workspaces.zeta = { paths: [join(m.t, 'zeta-code')], vault: `${m.vault}-secret`, language: 'en' };
   saveConfig(cfg, m.cfgFile);
-  const now = new Date('2026-10-21T10:00:00Z');
-  write(join(m.t, 'cfg', 'error.log'), ['2026-10-20T10:00:00.000Z stop Error: boom', '2026-10-20T11:00:00.000Z stop Error: boom', `2026-10-20T12:00:00.000Z vault not reachable: ${join(m.t, 'secret-client')} (ENOENT)`, ''].join('\n'));
+  const day = (d, h) => new Date(2026, 9, d, h).toISOString();
+  const now = new Date(2026, 9, 21, 10);
+  write(join(m.t, 'cfg', 'error.log'), [`${day(20, 10)} stop Error: boom`, `${day(20, 11)} stop Error: boom`, `${day(20, 12)} vault not reachable: ${m.vault}-secret (ENOENT)`, `${day(20, 12)} attention --refresh: invalid attention block for workspace zeta: x`, `${day(20, 12)} stop Error: ENOENT: no such file, open '${join(m.t, 'zeta-code', 'client', 'a.js')}'`, `${day(20, 9)} stop Error: ENOENT: no such file, open '${join(m.vault, 'x.md')}'`, ''].join('\n'));
   const o = io();
   assert.equal(await main(['--config', m.cfgFile, 'health'], { cwd: m.code, ...o, now }), 0, o.errText());
-  assert.match(o.text(), /hook errors of the last 14 days: 1\n- stop Error: boom — 2×, last 2026-10-20 /);
-  assert.match(o.text(), /hook errors about another workspace's vault: 1 /);
-  assert.doesNotMatch(o.text(), /secret-client/);
+  assert.match(o.text(), /hook errors of the last 14 days: 2\n- stop Error: boom — 2×, last 2026-10-20 11:00\n- stop Error: ENOENT: .*x\.md' — 1×/);
+  assert.match(o.text(), /hook errors about another workspace: 3 /);
+  assert.doesNotMatch(o.text(), /secret|zeta/);
+});
+
+test('the vault of a second workspace that is away: one log line for many writes, the other paths of the call still count', () => {
+  const m = makeVault();
+  const cfg = loadConfig(m.cfgFile);
+  const base = join(m.t, 'drive');
+  cfg.workspaces.two = { paths: [join(m.t, 'two-code')], vault: join(base, 'vault'), language: 'en', git: { mode: 'none' } };
+  saveConfig(cfg, m.cfgFile);
+  fs.writeFileSync(base, 'not a folder');
+  const call = (event, input) => run(event, { session_id: 'sess-0001-abcdef', cwd: m.code, ...input }, { now: new Date(2026, 9, 21, 10), cli: '/x/brain.js', cfgFile: m.cfgFile, home: join(m.t, 'home') }).stdout;
+  call('session-start');
+  for (const f of ['a', 'b', 'c']) assert.equal(call('post-tool', { tool_name: 'Write', tool_input: { file_path: join(m.t, 'two-code', f) } }), '');
+  assert.equal(read(join(m.t, 'cfg', 'error.log')).trim().split('\n').length, 1);
+  assert.equal(require('../scripts/lib/state').load(m.vault, 'sess-0001-abcdef').dirtyAt, null);
+  call('post-tool', { tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n*** Add File: ${join(m.t, 'two-code', 'd')}\n+x\n*** Add File: ${join(m.code, 'e')}\n+x\n*** End Patch` } });
+  assert.ok(require('../scripts/lib/state').load(m.vault, 'sess-0001-abcdef').dirtyAt);
 });

@@ -28,24 +28,27 @@ function env({ vaults = ['notes'], ...more } = {}) {
   return { t, parent, cfg, cfgFile, start };
 }
 
-test('a folder with a known vault inside it, a repo next to it and a folder of that repo all say how to turn the brain on', () => {
-  const e = env();
-  for (const cwd of [e.parent, join(e.parent, 'app'), join(e.parent, 'app', 'src')]) {
+test('the folder that holds a known vault, a repo next to it and a folder of that repo say how to turn the brain on', () => {
+  for (const dir of [[], ['app'], ['app', 'src']]) {
+    const e = env();
+    const cwd = join(e.parent, ...dir);
     const c = e.start(cwd);
     assert.match(c, /^\[second-brain\] off here: .*the vault of workspace notes/, cwd);
     assert.ok(c.includes(`workspace map "${e.parent}" notes`), c);
     assert.doesNotMatch(c, /\n/);
   }
-  assert.equal(e.start(join(e.t, 'elsewhere', 'x')), '');
+  const e = env();
+  fs.mkdirSync(join(e.parent, 'letters'));
+  for (const cwd of [join(e.t, 'elsewhere', 'x'), join(e.parent, 'letters'), e.t]) assert.equal(e.start(cwd), '', cwd);
 });
 
-test('said once a week per folder, never after a compaction or a resume', () => {
+test('said once a week for one folder to map, wherever the session opens, never after a compaction or a resume', () => {
   const e = env();
   assert.equal(e.start(e.parent, { source: 'compact' }), '');
   assert.equal(e.start(e.parent, { source: 'resume' }), '');
   assert.notEqual(e.start(e.parent), '');
   assert.equal(e.start(e.parent, { days: 6, sid: 's2' }), '');
-  assert.notEqual(e.start(join(e.parent, 'app'), { days: 6 }), '');
+  assert.equal(e.start(join(e.parent, 'app'), { days: 6 }), '');
   assert.notEqual(e.start(e.parent, { days: 8, sid: 's3' }), '');
 });
 
@@ -68,9 +71,12 @@ test('a drive root, the home and a vault that is not there say nothing', () => {
   fs.mkdirSync(join(home, 'vault'), { recursive: true });
   const cfg = { ...defaults(), workspaces: { w: { paths: [], vault: join(home, 'vault') } } };
   assert.equal(nearby.find(cfg, home, { home }), null);
-  assert.equal(nearby.find(cfg, join(home, 'other'), { home }), null);
+  cfg.workspaces.d = { paths: [], vault: join(home, 'Documents', 'vault') };
+  fs.mkdirSync(cfg.workspaces.d.vault, { recursive: true });
+  assert.equal(nearby.find(cfg, join(home, 'Documents'), { home }), null);
+  delete cfg.workspaces.d;
   assert.equal(nearby.find(cfg, parse(t).root, { home }), null);
-  assert.deepEqual(nearby.find(cfg, join(home, 'other'), { home: join(t, 'someone') }), { ws: 'w', dir: home });
+  assert.deepEqual(nearby.find(cfg, home, { home: join(t, 'someone') }), { ws: 'w', dir: home });
   cfg.workspaces.w.vault = join(home, 'gone');
-  assert.equal(nearby.find(cfg, join(home, 'other'), { home: join(t, 'someone') }), null);
+  assert.equal(nearby.find(cfg, home, { home: join(t, 'someone') }), null);
 });

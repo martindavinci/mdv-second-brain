@@ -70,7 +70,8 @@ function ensure(env, name, language, repair = false) {
   } catch (e) {
     if (e.message === 'language-required') throw languageError(name);
     const v = config.vaultPathFor(env.cfg, name);
-    if (e.code && e.path && !fs.existsSync(v) && isInside(e.path, v) && !['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new CliError(8, `vault not reachable: ${v} (${e.code}) — connect its drive, or give the workspace another folder: brain workspace add ${name} --vault <folder>`);
+    // a volume that is not mounted may also say EACCES: the sandbox's advice comes after
+    if (e.code && e.path && !fs.existsSync(v) && isInside(e.path, v)) throw new CliError(8, `vault not reachable: ${v} (${e.code}) — connect its drive, or give the workspace another folder: brain workspace add ${name} --vault <folder>${notWritable(e) ? `; otherwise: ${notWritable(e).message}` : ''}`);
     throw e;
   }
 }
@@ -521,6 +522,11 @@ function cmdProject(env, sub, args) {
   }
 }
 
+// `--out --all` would take the next flag as a file name, `--facts --status` as the facts.
+function noSwallowedFlag(flags) {
+  for (const [k, v] of Object.entries(flags)) if ([].concat(v).some((x) => typeof x === 'string' && /^--[a-z][a-z-]*$/.test(x))) throw new CliError(2, `missing --${k} value`);
+}
+
 // The board as a page for people without the vault. The CLI makes the file; the agent publishes it with its own tool
 // and tells the CLI where it went, so a later session publishes on the same page.
 function cmdBoard(env, sub) {
@@ -528,8 +534,7 @@ function cmdBoard(env, sub) {
   const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
   const now = env.now || new Date();
-  // `--out --all` would take the next flag as a file name
-  for (const [k, v] of Object.entries(flags)) if ([].concat(v).some((x) => typeof x === 'string' && /^--[a-z][a-z-]*$/.test(x))) throw new CliError(2, `missing --${k} value`);
+  noSwallowedFlag(flags);
   if (sub === 'setup') return boardSetup(env, ws, pub);
   if (flags.all && str(flags.project)) throw new CliError(2, 'use --project <p> or --all, not both');
   if ('project' in flags) requireArg(str(flags.project), '--project <p>');
@@ -716,10 +721,19 @@ function cmdCheck(env, args) {
 function hookErrors(env) {
   const all = require('./lib/errorlog').group(path.join(path.dirname(env.cfgFile), 'error.log'), { now: env.now || new Date() });
   const { name } = workspaceCtx(env);
-  const fold = (s) => s.replace(/\\/g, '/').toLowerCase();
-  const own = fold(config.vaultPathFor(env.cfg, name));
-  const foreign = Object.keys(env.cfg.workspaces).filter((n) => n !== name).map((n) => fold(config.vaultPathFor(env.cfg, n)));
-  const isOther = (m) => !fold(m).includes(own) && foreign.some((v) => fold(m).includes(v));
+  const fold = (s) => s.replace(/[\\/]+/g, '/').toLowerCase();
+  const places = Object.entries(env.cfg.workspaces).flatMap(([n, w]) => [config.vaultPathFor(env.cfg, n), ...(w.paths || [])].map((p) => ({ n, p: fold(p).replace(/\/$/, '') })));
+  // the longest folder of a workspace that the message holds, whole: root/a is not in root/a-b
+  const holds = (m, p) => {
+    for (let i = m.indexOf(p); i >= 0; i = m.indexOf(p, i + 1)) if (!/[\p{L}\p{N}_.-]/u.test(m[i + p.length] || '')) return true;
+    return false;
+  };
+  const isOther = (raw) => {
+    const m = fold(raw);
+    if (Object.keys(env.cfg.workspaces).some((n) => n !== name && holds(m, `workspace ${n.toLowerCase()}`))) return true;
+    const hit = places.filter((x) => holds(m, x.p)).sort((a, b) => b.p.length - a.p.length || (b.n === name) - (a.n === name))[0];
+    return !!hit && hit.n !== name;
+  };
   return { hookErrors: all.filter((e) => !isOther(e.message)), otherHookErrors: all.filter((e) => isOther(e.message)).reduce((n, e) => n + e.count, 0) };
 }
 
@@ -749,7 +763,7 @@ function cmdHealth(env) {
   block('repos matching a playbook they do not link (ask the user)', r.playbookSuggestions, (p) => `${p.project} — ${p.playbooks.map((n) => `[[${n}]]`).join(', ')}`);
   block('broken playbook check lines', r.brokenChecks, (b) => `[[${b.playbook}]] ${b.id || ''}: ${b.reason}`);
   block('hook errors of the last 14 days', r.hookErrors, (e) => `${e.message} — ${e.count}×, last ${hhmmOf(e.last, env.now)}`);
-  if (r.otherHookErrors) lines.push(`hook errors about another workspace's vault: ${r.otherHookErrors} (brain workspace list says which vault is not there)`);
+  if (r.otherHookErrors) lines.push(`hook errors about another workspace: ${r.otherHookErrors} (brain workspace list marks a vault that is not there)`);
   block('without frontmatter', r.noFrontmatter);
   block('duplicate names', r.duplicates, (d) => `${d.name}: ${d.files.join(', ')}`);
   block('empty folders', r.emptyFolders);
@@ -1012,6 +1026,7 @@ function cmdCheckpoint(env) {
   const daily = require('./lib/daily');
   const { sid } = sessionOf(env.flags);
   if (!sid) throw new CliError(2, 'checkpoint needs --session <id>');
+  noSwallowedFlag(env.flags);
   const { name: ws, ctx } = workspaceCtx(env);
   const fields = { status: str(env.flags.status), next: str(env.flags.next), open: str(env.flags.open), log: str(env.flags.log) };
   const ask = str(env.flags.ask);
@@ -1265,6 +1280,7 @@ function cmdDistil(env, args) {
   const { name: ws, ctx } = workspaceCtx(env);
   const file = str(env.flags['text-file']);
   const home = env.home || require('node:os').homedir();
+  noSwallowedFlag(env.flags);
   if (['target', 'path', 'when', 'forget', 'all'].some((k) => k in env.flags)) {
     if (file || args.length) throw new CliError(2, 'a destination and a lesson are two commands: brain distil --target <name> --path <folder> --when "<lessons>", then brain distil "<lesson>"');
     return distilTarget(env, ws, home);
@@ -1302,6 +1318,9 @@ function heldDestinations(env, ctx, dest, now) {
 // A destination of the user's (the source of a plugin, a folder of skills), for this workspace or for all of them.
 function distilTarget(env, ws, home) {
   const { cfg, flags } = env;
+  if (Array.isArray(flags.target)) throw new CliError(2, 'one --target at a time');
+  // project mode has one workspace: its own
+  const all = !!flags.all && !cfg.local;
   const list = (ts) => (ts.length ? ts.map((t) => `- ${t.name}${t.when ? ` (${t.when})` : ''}: ${t.path}`).join('\n') : 'no destinations of yours');
   if (flags.target === undefined || flags.target === true) {
     if (['path', 'when', 'forget', 'all'].some((k) => k in flags)) throw new CliError(2, 'missing --target <name>');
@@ -1309,12 +1328,12 @@ function distilTarget(env, ws, home) {
     return out(env, ts, list(ts));
   }
   const name = requireArg((str(flags.target) || '').trim(), '--target <name>');
-  const holder = flags.all ? cfg : cfg.workspaces[ws];
+  const holder = all ? cfg : cfg.workspaces[ws];
   const own = Array.isArray(holder.distilTargets) ? holder.distilTargets : [];
   const same = (t) => t && String(t.name).toLowerCase() === name.toLowerCase();
   const old = own.find(same);
   if (flags.forget) {
-    if (!old) throw new CliError(2, `no destination ${name}${flags.all ? ' for every workspace' : ' in this workspace (--all for one of every workspace)'}`);
+    if (!old) throw new CliError(2, `no destination ${name}${all ? ' for every workspace' : ' in this workspace (--all for one of every workspace)'}`);
     holder.distilTargets = own.filter((t) => !same(t));
     config.saveConfig(cfg, env.cfgFile);
     return out(env, { forgotten: name }, `destination removed: ${name}`);
@@ -1323,10 +1342,10 @@ function distilTarget(env, ws, home) {
   requireArg(where, '--path <folder or file>');
   if (!fs.existsSync(where)) throw new CliError(2, `no such folder or file: ${where}`);
   if (require('./lib/lessons').isPluginCopy(where, home)) throw new CliError(2, `${where} is an installed copy, replaced at the next update: give the folder of the source`);
-  const t = { name: old ? old.name : name, path: where, when: str(flags.when) || (old && old.when) || '' };
+  const t = { name: old ? old.name : name, path: where, when: flags.when === '' ? '' : str(flags.when) || (old && old.when) || '' };
   holder.distilTargets = old ? own.map((x) => (same(x) ? t : x)) : [...own, t];
   config.saveConfig(cfg, env.cfgFile);
-  return out(env, t, `destination saved${flags.all ? ' for every workspace' : ''}: ${t.name} → ${t.path}`);
+  return out(env, t, `destination saved${all ? ' for every workspace' : ''}: ${t.name} → ${t.path}`);
 }
 
 // Mutating commands run under the vault lock (another session may be writing the same files).

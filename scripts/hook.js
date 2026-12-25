@@ -152,25 +152,42 @@ function touched(env, sid, abs, out, gone = false) {
   state.save(v, sid, s);
 }
 
-// Files the turn's shell commands changed in this workspace make the session dirty, at the time the last was written:
-// a checkpoint made after it still counts. Returns their names for the reminder.
-function shellWork(env, input, ws, v, sid, cwd) {
+// Files the turn's shell commands changed, in each workspace this session works in: they make it dirty there, at the
+// time the last was written, so a checkpoint made after it still counts. { <workspace>: [files] } for the reminder.
+function shellWork(env, input, idx, origin, sid, cwd) {
   const { cfg } = env;
   const state = require('./lib/state');
-  const s = state.load(v, sid);
-  if (!s || !s.turnStartedAt || !input.transcript_path) return [];
-  const dirs = cfg.workspaces[ws].paths || [];
+  const shellwork = require('./lib/shellwork');
+  const { vaultPathFor } = require('./lib/config');
+  const { languageFor } = require('./lib/vault');
   const { resolveWorkspace } = require('./lib/resolve');
-  const mine = (f) => {
-    const r = resolveWorkspace(cfg, f);
-    return r.status === 'mapped' && r.name === ws && r.via === 'path';
-  };
-  const found = require('./lib/shellwork').find({ transcript: input.transcript_path, since: new Date(s.turnStartedAt), cwd, dirs, vault: v });
-  const files = found ? found.files.filter(mine) : [];
-  if (!files.length) return [];
-  const at = new Date(Math.min(found.at.getTime(), env.now.getTime()));
-  if (!s.dirtyAt || new Date(s.dirtyAt) < at) state.save(v, sid, { ...s, dirtyAt: at.toISOString() });
-  return files;
+  const out = {};
+  const own = state.load(origin.vault, sid);
+  if (!own || !own.turnStartedAt || !input.transcript_path) return out;
+  const since = new Date(own.turnStartedAt);
+  const cmds = shellwork.writing(shellwork.commands(input.transcript_path, since));
+  if (!cmds.length) return out;
+  const deadline = Date.now() + shellwork.BUDGET_MS;
+  for (const ws of idx.workspaces || []) {
+    if (!cfg.workspaces[ws] || !languageFor(cfg, ws)) continue;
+    const vault = vaultPathFor(cfg, ws);
+    if (!state.load(vault, sid)) continue;
+    // the same rule as a file written by a tool (see touched)
+    const mine = (f) => {
+      const r = resolveWorkspace(cfg, f);
+      return r.status === 'mapped' ? r.name === ws && r.via === 'path' : r.status === 'unmapped' && !!idx.attached && ws === idx.origin;
+    };
+    const found = shellwork.find({ cmds, since, cwd, dirs: cfg.workspaces[ws].paths || [], vault, accept: mine, shared: state.othersActive(vault, sid, since), deadline });
+    const files = found ? found.files.filter(mine) : [];
+    if (!files.length) continue;
+    const at = new Date(Math.min(found.at.getTime(), env.now.getTime()));
+    // loaded again: git took its time, and a tool may have written in the meantime
+    state.update(vault, sid, ws, env.now, (s) => {
+      if (!s.dirtyAt || new Date(s.dirtyAt) < at) s.dirtyAt = at.toISOString();
+    });
+    out[ws] = files;
+  }
+  return out;
 }
 
 // After a turn: the attention queue of each workspace this session touched is computed again by a detached CLI run
@@ -260,7 +277,14 @@ function handle(event, input, env) {
   if (event === 'post-tool') {
     const { toolPaths } = require('./lib/patch');
     const out = [];
-    for (const f of toolPaths(input)) touched(env, sid, path.resolve(cwd, f.path), out, f.gone);
+    for (const f of toolPaths(input)) {
+      try {
+        touched(env, sid, path.resolve(cwd, f.path), out, f.gone);
+      } catch (e) {
+        // one vault that is away does not stop the others
+        if (unreachable(env, event, e, sid) === null) logError(env, event, e);
+      }
+    }
     return out.length ? json('PostToolUse', out.join('\n')) : '';
   }
 
@@ -268,17 +292,16 @@ function handle(event, input, env) {
     if (input.stop_hook_active) return '';
     const { vaultPathFor } = require('./lib/config');
     refreshAttention(env, idx);
+    let changedByShell = {};
+    try {
+      changedByShell = shellWork(env, input, idx, active, sid, cwd);
+    } catch (e) {
+      logError(env, event, e);
+    }
     for (const ws of idx.workspaces || []) {
       if (!cfg.workspaces[ws]) continue;
       const v = vaultPathFor(cfg, ws);
-      let byShell = [];
-      if (ws === active.name && vault.languageFor(cfg, ws)) {
-        try {
-          byShell = shellWork(env, input, ws, v, sid, cwd);
-        } catch (e) {
-          logError(env, event, e);
-        }
-      }
+      const byShell = changedByShell[ws] || [];
       const s = state.load(v, sid);
       if (!s || !state.shouldBlock(s, state.cliLastWrite(v, sid), now, cfg.stopThresholdMinutes)) continue;
       s.lastBlockAt = now.toISOString();
@@ -300,10 +323,13 @@ const logError = (env, event, e) => require('./lib/errorlog').append(logFile(env
 // The vault's folder is not there (a drive not connected, a share offline): not an error of the hook. One line in the
 // log while it lasts, one line at session start; the context comes at the first prompt after the vault is back.
 function unreachable(env, event, e, sid) {
-  const v = env.active && env.active.vault;
-  if (!v || !e || !e.code || !e.path || fs.existsSync(v) || !require('./lib/paths').isInside(e.path, v)) return null;
+  if (!env.cfg || !e || !e.code || !e.path) return null;
+  const { vaultPathFor } = require('./lib/config');
+  const { isInside } = require('./lib/paths');
+  const v = Object.keys(env.cfg.workspaces || {}).map((n) => vaultPathFor(env.cfg, n)).find((x) => isInside(e.path, x) && !fs.existsSync(x));
+  if (!v) return null;
   require('./lib/errorlog').once(logFile(env), `vault not reachable: ${v} (${e.code})`);
-  if (event !== 'session-start') return '';
+  if (event !== 'session-start' || !env.active || env.active.vault !== v) return '';
   const state = require('./lib/state');
   const idx = state.readIndex(env.stateDir, sid);
   if (idx) state.writeIndex(env.stateDir, sid, { ...idx, contextSent: false });

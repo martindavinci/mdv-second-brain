@@ -12,7 +12,7 @@ const { isInside, normalize } = require('./paths');
 const SHELL = new Set(['Bash', 'PowerShell']);
 const MAX_TAIL = 8 * 1024 * 1024;
 const MAX_REPOS = 5;
-const MAX_FILES = 500;
+const MAX_FILES = 5000;
 const BUDGET_MS = 2500;
 
 // The shell commands of the transcript since `since`.
@@ -49,15 +49,28 @@ function commands(transcript, since) {
   return out.reverse();
 }
 
+// A command split into its parts, without the ones that cannot have changed a repo: this plugin's own CLI and plain
+// reads. A part that is not recognised counts as a change.
+const OWN_CLI = /scripts[\\/]+brain\.js/i;
+const READS = /^(?:git\s+(?:-C\s+\S+\s+|-\S+\s+)*(?:status|log|diff|show|branch|remote|fetch|rev-parse|ls-files|grep|blame)\b|(?:sed\s+-n|ls|dir|cat|head|tail|grep|egrep|rg|wc|pwd|cd|pushd|popd|echo|printf|which|where|type|sort|uniq|cut|tr|jq|diff|stat|file|du|df|sleep|true|test|\[|Get-Content|Get-ChildItem|Get-Item|Get-Location|Set-Location|Select-String|Select-Object|Where-Object|Measure-Object|Test-Path|Write-Output|Write-Host)(?:\s|$))/i;
+const WRITES_OUT = />\s*(?!&|\s*(?:\/dev\/null|\$null|nul\b))/i;
+function parts(cmd) {
+  return cmd.split(/&&|\|\||[;|\r\n]/).map((p) => p.trim()).filter((p) => p && !OWN_CLI.test(p));
+}
+const mayWrite = (part) => !READS.test(part) || WRITES_OUT.test(part.replace(/\d?>&\d|&>\s*\/dev\/null/g, ''));
+// The commands that may have changed files, each without the plugin's own calls (their path names folders too).
+const writing = (cmds) => cmds.map(parts).filter((ps) => ps.some(mayWrite)).map((ps) => ps.join('\n'));
+
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const names = (cmd, name) => new RegExp(`(^|[^\\p{L}\\p{N}_.-])${escape(name)}($|[^\\p{L}\\p{N}_.-])`, 'iu').test(cmd);
 const isRepo = (dir) => fs.existsSync(path.join(dir, '.git'));
 
-// The cwd's repo, and the repos right under the mapped folders that a command names. Never a vault.
-function repos(cwd, dirs, vault, cmds) {
+// The cwd's repo, and the repos right under the mapped folders that a command names. Never a vault, nor a repo that
+// `accept` refuses (another workspace's).
+function repos(cwd, dirs, vault, cmds, accept = () => true) {
   const out = [];
   const add = (d) => {
-    if (!isInside(d, vault) && !out.some((x) => normalize(x) === normalize(d))) out.push(d);
+    if (!isInside(d, vault) && accept(d) && !out.some((x) => normalize(x) === normalize(d))) out.push(d);
   };
   const own = require('./lessons').repoOf(cwd);
   if (own) add(own);
@@ -75,8 +88,8 @@ function repos(cwd, dirs, vault, cmds) {
 }
 
 // Files of the repo written since `since`: what git status lists, and what the commits made since then hold. The time is
-// the file's own; a deleted file has its folder's.
-function changed(repo, since, vault, deadline) {
+// the file's own; a deleted file has its folder's, when a commit of the turn or a command names it.
+function changed(repo, since, vault, deadline, cmds = []) {
   const git = (args) => {
     const left = deadline - Date.now();
     if (left <= 0) return '';
@@ -89,15 +102,17 @@ function changed(repo, since, vault, deadline) {
   const top = git(['rev-parse', '--show-cdup']).trim();
   const root = path.resolve(repo, top);
   const files = new Set();
-  const status = git(['status', '--porcelain', '-z', '--no-renames']);
+  const committed = new Set();
+  const status = git(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']);
   for (const e of status.split('\0')) if (e.length > 3) files.add(e.slice(3));
-  for (const f of git(['log', `--since=${since.toISOString()}`, '--no-merges', '--name-only', '--no-renames', '-z', '--format=']).split('\0')) if (f.trim()) files.add(f.trim());
+  for (const f of git(['log', `--since=${since.toISOString()}`, '--no-merges', '--name-only', '--no-renames', '-z', '--format=']).split('\0')) if (f.trim()) committed.add(f.trim());
   const out = [];
-  for (const f of [...files].slice(0, MAX_FILES)) {
+  for (const f of [...new Set([...committed, ...files])].slice(0, MAX_FILES)) {
     const full = path.join(root, f);
     if (isInside(full, vault)) continue;
     let at = null;
-    for (const p of [full, path.dirname(full)]) {
+    const said = committed.has(f) || cmds.some((c) => names(c, path.basename(f)));
+    for (const p of said ? [full, path.dirname(full)] : [full]) {
       try {
         at = fs.statSync(p).mtimeMs;
         break;
@@ -108,16 +123,20 @@ function changed(repo, since, vault, deadline) {
   return out;
 }
 
-// { files, at } = what the turn's commands changed and when the last of it was written, or null.
-function find({ transcript, since, cwd, dirs, vault }) {
-  if (!transcript || !since) return null;
-  const cmds = commands(transcript, since);
-  if (!cmds.length) return null;
-  const deadline = Date.now() + BUDGET_MS;
-  const found = repos(cwd, dirs, vault, cmds).flatMap((r) => changed(r, since, vault, deadline));
+// Whether a command names the file or one of its folders inside the repo.
+function named(file, repo, cmds) {
+  const segs = path.relative(repo, file).split(/[\\/]/);
+  return segs.some((s) => cmds.some((c) => names(c, s)));
+}
+
+// { files, at } = what the turn's commands (`cmds`, from `writing`) changed and when the last of it was written, or
+// null. `shared`: other sessions worked in the meantime, so only what a command names is this session's.
+function find({ cmds, since, cwd, dirs, vault, accept, shared = false, deadline = Date.now() + BUDGET_MS }) {
+  if (!cmds.length || !since) return null;
+  const found = repos(cwd, dirs, vault, cmds, accept).flatMap((r) => changed(r, since, vault, deadline, cmds).filter((f) => !shared || named(f.file, r, cmds)));
   if (!found.length) return null;
   found.sort((a, b) => b.at - a.at);
   return { files: found.map((f) => f.file), at: new Date(found[0].at) };
 }
 
-module.exports = { commands, repos, changed, find };
+module.exports = { commands, writing, repos, changed, find, BUDGET_MS };

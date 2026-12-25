@@ -100,6 +100,15 @@ function shouldBlock(s, cliLast, now, thresholdMin = 0) {
   return ms(now) - (lastFlush ?? ms(s.startedAt) ?? ms(now)) >= thresholdMin * 60000;
 }
 
+// Whether another session wrote its state in this vault since `since`.
+function othersActive(vault, sid, since) {
+  try {
+    return fs.readdirSync(stateDirOf(vault)).some((f) => !f.startsWith(`${safeSid(sid)}.`) && fs.statSync(path.join(stateDirOf(vault), f)).mtimeMs >= since.getTime());
+  } catch {
+    return false;
+  }
+}
+
 // --- session index: which workspaces a session is bound to (outside every vault) ---
 
 const indexFile = (stateDir, sid) => path.join(stateDir, 'sessions', `${safeSid(sid)}.json`);
@@ -203,7 +212,7 @@ function prune(vault, stateDir, now = new Date(), days = 30) {
 }
 
 module.exports = {
-  prune, readFacts, writeFacts, FACTS_MAX,
+  prune, othersActive, readFacts, writeFacts, FACTS_MAX,
   PENDING_TTL_MS, stateDirOf, markCliWrite, cliLastWrite, load, save, fresh, update, markDirty, markFlushed, shouldBlock,
   readIndex, writeIndex, bindSession, detachSession, addWorkspace, writePending, consumePending, activeWorkspace,
 };

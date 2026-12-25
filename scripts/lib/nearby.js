@@ -1,7 +1,7 @@
 'use strict';
 // A folder no workspace is mapped to, with the vault of a known workspace inside it or next to it: most likely the
 // repos that vault is about, opened from a folder nobody mapped, where every hook stays silent. Said at session start,
-// once a week per folder. Paths are only compared: no folder is searched.
+// once a week per folder to map. Paths are only compared: no folder is searched.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -10,20 +10,27 @@ const { vaultPathFor } = require('./config');
 
 const EVERY_MS = 7 * 86400000;
 
-// A drive root or the home (and what holds it) is next to everything: it says nothing.
-const tooWide = (dir, home) => path.dirname(dir) === dir || isInside(home, dir);
+// A drive or volume root, the home (and what holds it) and its Documents are next to everything: they say nothing.
+function tooWide(dir, home) {
+  if (path.dirname(dir) === dir || isInside(home, dir) || normalize(dir) === normalize(path.join(home, 'Documents'))) return true;
+  try {
+    return fs.statSync(dir).dev !== fs.statSync(path.dirname(dir)).dev;
+  } catch {
+    return false;
+  }
+}
 
 // { ws, dir } = the workspace and the folder to map to it; several workspaces: { several: true }; none: null.
 function find(cfg, cwd, { home = os.homedir() } = {}) {
   if (cfg.local) return null;
-  const here = path.resolve(cwd);
-  const repo = require('./lessons').repoOf(here);
-  const starts = [here, ...(repo ? [repo] : [])];
+  // the folder that holds the vault, opened itself or through a repo next to the vault
+  const repo = require('./lessons').repoOf(cwd);
+  const near = [path.resolve(cwd), ...(repo ? [path.dirname(repo)] : [])].map(normalize);
   const hits = [];
   for (const ws of Object.keys(cfg.workspaces || {})) {
     const vault = path.resolve(vaultPathFor(cfg, ws));
-    const dir = isInside(vault, here) ? here : starts.some((s) => normalize(path.dirname(s)) === normalize(path.dirname(vault))) ? path.dirname(vault) : null;
-    if (dir && !tooWide(dir, home) && fs.existsSync(vault)) hits.push({ ws, dir });
+    const dir = path.dirname(vault);
+    if (near.includes(normalize(dir)) && !tooWide(dir, home) && fs.existsSync(vault)) hits.push({ ws, dir });
   }
   if (hits.length > 1) return { several: true };
   return hits[0] || null;
@@ -36,7 +43,7 @@ function line(hit, cli) {
   return `${head}the vault of workspace ${hit.ws} is inside it or next to it. To turn the brain on for every session under that folder: \`node "${cli}" workspace map "${hit.dir}" ${hit.ws}\`. ${tail}`;
 }
 
-// The line for this folder, or '' (nothing near, or said less than a week ago).
+// The line for this folder, or '' (nothing near, or the same said less than a week ago).
 function say(cfg, cwd, { cli, stateDir, now = new Date(), home }) {
   const hit = find(cfg, cwd, { home });
   if (!hit) return '';
@@ -46,7 +53,7 @@ function say(cfg, cwd, { cli, stateDir, now = new Date(), home }) {
     said = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
   } catch {}
   const recent = (at) => now.getTime() - Date.parse(at) < EVERY_MS;
-  const key = normalize(cwd);
+  const key = hit.several ? `* ${normalize(cwd)}` : `${hit.ws} ${normalize(hit.dir)}`;
   if (said[key] && recent(said[key])) return '';
   said = { ...Object.fromEntries(Object.entries(said).filter(([, at]) => recent(at))), [key]: now.toISOString() };
   fs.mkdirSync(stateDir, { recursive: true });

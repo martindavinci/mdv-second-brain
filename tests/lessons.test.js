@@ -117,3 +117,12 @@ test('a claimed destination is named: a vault note another agent holds, a resour
   assert.match(d.out, /being written now \(wait, or pick another\):\n- DECISIONS\.md — helper until .*\n- CLAUDE\.md \(session:other-ss since /);
   assert.doesNotMatch(d.out, /- vm/);
 });
+
+test('a flag without its value is an error, never the value of the one before', async () => {
+  const m = setup();
+  const c = await run(m, ['--session', 's1', 'checkpoint', '--facts', '--status', 'x']);
+  assert.equal(c.code, 2);
+  assert.match(c.err, /missing --facts value/);
+  assert.match((await run(m, ['distil', '--target', 'a', '--path', '--when', 'x'])).err, /missing --path value/);
+  assert.match((await run(m, ['distil', '--target', 'a', '--target', 'b', '--path', m.t])).err, /one --target at a time/);
+});

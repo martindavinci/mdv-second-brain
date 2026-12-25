@@ -1,7 +1,8 @@
 'use strict';
 // Where a lesson goes when a piece of work is distilled: the destinations that exist for the cwd (the repo's agent
 // files and skills, the agent's memory of this folder, the vault, this machine's agent files) and the lines that
-// already say much the same. Read only: the agent writes the lesson with the right tool.
+// already say much the same. The agent writes the lesson with the right tool; only the lessons asked about are kept, for
+// a day, so that two sessions do not write the same one.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -36,9 +37,9 @@ function repoOf(cwd) {
   }
 }
 
-function destinations({ cwd, home, vault, project }) {
+function destinations({ cwd, home, vault, project, targets = [] }) {
   const repo = repoOf(cwd);
-  const out = { repoDir: repo, repo: [], memory: [], vault: [], machine: [] };
+  const out = { repoDir: repo, repo: [], memory: [], vault: [], machine: [], targets: targets.map((t) => ({ ...t, missing: !fs.existsSync(t.path) })) };
   if (repo) {
     for (const f of ['CLAUDE.md', 'AGENTS.md']) if (exists(path.join(repo, f))) out.repo.push(path.join(repo, f));
     // Claude Code's and Codex's
@@ -62,6 +63,13 @@ const stem = (w) => w.replace(/(ing|ed|es|s)$/, (x) => (w.length - x.length >= 4
 function words(s) {
   const folded = String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   return new Set((folded.match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 4 && !STOP.has(w)).map(stem));
+}
+
+// How much of `want` is in `have`; one shared word says nothing.
+function share(want, have) {
+  let n = 0;
+  for (const w of want) if (have.has(w)) n++;
+  return n >= 2 ? n / want.size : 0;
 }
 
 function vaultNotes(dir, top, out = []) {
@@ -92,6 +100,58 @@ function mdIn(dir) {
   }
 }
 
+// The markdown of a target: the file itself, or a folder's notes, agent files and skills.
+function targetFiles(target, max = 200) {
+  if (!isDir(target)) return exists(target) ? [target] : [];
+  const out = [];
+  const walk = (dir, depth) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {}
+    for (const e of entries) {
+      if (out.length >= max) return;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth < 5 && e.name !== 'node_modules' && e.name !== '.git') walk(full, depth + 1);
+      } else if (e.name.endsWith('.md') && !e.name.endsWith('.local.md') && !/^changelog/i.test(e.name)) out.push(full);
+    }
+  };
+  walk(target, 0);
+  return out;
+}
+
+// What an agent writes there is lost at the next update of the plugin.
+const isPluginCopy = (p, home) => ['cache', 'marketplaces'].some((d) => require('./paths').isInside(p, path.join(home, '.claude', 'plugins', d)));
+
+// --- the lessons other sessions are placing now ---
+
+const RECENT_MS = 24 * 3600000;
+const recentFile = (vault) => path.join(vault, '.brain', 'lessons.json');
+
+// Lessons much the same another session asked about in the last day; this one's are remembered for the others. Kept in
+// .brain/ (never in git).
+function others(vault, lessons, session, now = new Date()) {
+  return require('./lock').withLock(vault, () => {
+    let all = [];
+    try {
+      all = JSON.parse(fs.readFileSync(recentFile(vault), 'utf8'));
+    } catch {}
+    all = (Array.isArray(all) ? all : []).filter((l) => l && typeof l.text === 'string' && now.getTime() - Date.parse(l.at) < RECENT_MS);
+    const found = lessons.map((lesson) => {
+      const want = words(lesson);
+      if (want.size < 2) return [];
+      return all.filter((l) => l.session !== session && share(want, words(l.text)) >= MIN_SHARE);
+    });
+    const mine = lessons.filter((lesson) => !all.some((l) => l.session === session && l.text === lesson)).map((text) => ({ text, session, at: now.toISOString() }));
+    if (mine.length) {
+      fs.mkdirSync(path.dirname(recentFile(vault)), { recursive: true });
+      fs.writeFileSync(recentFile(vault), JSON.stringify([...all, ...mine].slice(-200), null, 2) + '\n');
+    }
+    return found;
+  });
+}
+
 // Lines sharing most of the lesson's words, in the vault (vault-relative paths) and in the files or folders given.
 function duplicates(lesson, { vault, files = [], max = 5 }) {
   const want = words(lesson);
@@ -106,10 +166,8 @@ function duplicates(lesson, { vault, files = [], max = 5 }) {
     }
     if (GENERATED.test(text)) return;
     text.split(/\r?\n/).forEach((line, i) => {
-      const have = words(line);
-      let shared = 0;
-      for (const w of want) if (have.has(w)) shared++;
-      if (shared >= 2 && shared / want.size >= MIN_SHARE) hits.push({ file: shown, line: i + 1, text: clip(line.trim()), score: shared / want.size });
+      const score = share(want, words(line));
+      if (score >= MIN_SHARE) hits.push({ file: shown, line: i + 1, text: clip(line.trim()), score });
     });
   };
   for (const f of vaultNotes(vault, true)) scan(f, path.relative(vault, f).replace(/\\/g, '/'));
@@ -124,16 +182,20 @@ const KINDS = [
   ['machine', 'this machine (paths, installed tools; never secrets)'],
 ];
 
-function text(lesson, dup, dest) {
+function text(lesson, dup, dest, { asked = [], held = [], now = new Date() } = {}) {
   const lines = [`lesson: ${lesson}`];
   lines.push(dup.length ? 'possible duplicates:' : 'possible duplicates: none', ...dup.map((d) => `- ${d.file}:${d.line} — ${d.text}`));
+  const { whenOf } = require('./resources');
+  if (asked.length) lines.push('another session is placing much the same (look where it went before writing):', ...asked.map((a) => `- ${a.session} at ${whenOf(a.at, now)} — ${clip(a.text)}`));
+  if (held.length) lines.push('being written now (wait, or pick another):', ...held.map((h) => `- ${h}`));
   lines.push('destinations (pick one; the CLI writes none):');
   for (const [k, label] of KINDS) {
     const where = dest[k];
     if (k === 'vault') lines.push(`- ${label}: ${[...where, "or a feature note's Lessons"].join(', ')} — brain note append`);
     else if (where.length) lines.push(`- ${label}: ${where.join(', ')}`);
   }
+  for (const t of dest.targets || []) lines.push(`- ${t.name}${t.when ? ` (${t.when})` : ''}: ${t.path}${t.missing ? ' — not there' : ''}`);
   return lines.join('\n');
 }
 
-module.exports = { claudeProjectDir, destinations, duplicates, text, repoOf, vaultNotes };
+module.exports = { claudeProjectDir, targetFiles, isPluginCopy, others, destinations, duplicates, text, repoOf, vaultNotes };

@@ -546,8 +546,37 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   }
   const todo = status === 'completed' ? tickTodo(ctx, note, canon) : {};
   afterWrite(ctx);
-  return { name: canon, file, ...todo };
+  const stage = status === 'completed' ? unproven(note) : null;
+  return { name: canon, file, ...(stage ? { unproven: stage } : {}), ...todo };
 }
+
+// How far the work of a card is proven: written, built, tested, live. From tested on it needs a proof, kept in the Log.
+const STAGES = ['written', 'built', 'tested', 'live'];
+const PROVEN = STAGES.indexOf('tested');
+const STAGE_WORDS = {
+  en: { stage: 'stage' },
+  it: { stage: 'stadio' },
+};
+
+function setStage(ctx, name, stage, { proof } = {}) {
+  if (!STAGES.includes(stage)) throw new Error('bad-stage');
+  const why = String(proof || '').replace(/\s+/g, ' ').trim();
+  if (STAGES.indexOf(stage) >= PROVEN && !why) throw Object.assign(new Error('stage-needs-proof'), { stage });
+  syncFromBoard(ctx);
+  const { file, note } = requireItem(ctx, name);
+  claims.check(ctx.vault, file, ctx.agent, ctx.now || new Date());
+  note.data.stage = stage;
+  writeNote(ctx, file, note);
+  const w = STAGE_WORDS[ctx.lang] || STAGE_WORDS.en;
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  notes.insertInSection(lines, 'Log', `- ${today(ctx)} — ${w.stage}: ${stage}${why ? ` — ${why}` : ''}`);
+  fs.writeFileSync(file, lines.join('\n'));
+  afterWrite(ctx);
+  return { name: nameOf(file), file, stage };
+}
+
+// Closed, but its stage says nobody tried it.
+const unproven = (note) => (STAGES.includes(note.data.stage) && STAGES.indexOf(note.data.stage) < PROVEN ? note.data.stage : null);
 
 function setBlocked(ctx, name, blocked) {
   syncFromBoard(ctx);
@@ -590,6 +619,7 @@ function itemInfo(file) {
     kind: kindOf(file, data),
     status: data.status || '',
     blocked: data.blocked === true,
+    stage: STAGES.includes(data.stage) ? data.stage : null,
     project: projectOfNote(file, data),
     feature: unwrapLink(data.feature),
     file,
@@ -630,6 +660,7 @@ function showNote(ctx, file, { section, maxChars = 4000 } = {}) {
   const bits = [info.name, info.kind];
   if (data.status) bits.push(data.status);
   if (data.lifecycle) bits.push(data.lifecycle);
+  if (info.stage) bits.push(info.stage);
   if (info.blocked) bits.push('blocked');
   if (info.project) bits.push(`project ${info.project}`);
   if (info.feature) bits.push(`feature ${info.feature}`);
@@ -687,6 +718,6 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 
 module.exports = {
   KINDS, ITEM_KINDS, planItem, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, todoLink, itemFiles, readNote, writeNote,
-  kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setBlocked, deleteItem, listItems, showItem,
+  kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

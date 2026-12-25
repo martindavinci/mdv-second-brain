@@ -79,7 +79,7 @@ function projectBlock({ project, projectNoteExists, relatedHints, inProgress, st
   const items = (inProgress || []).slice().sort((a, b) => (b.project === project) - (a.project === project));
   if (items.length) {
     lines.push('In Progress:');
-    for (const i of items.slice(0, MAX_ITEMS)) lines.push(clip(`- ${i.name}${i.project && i.project !== project ? ` (${i.project})` : ''}${i.blocked ? ' 🔒' : ''}${i.state ? ` — ${i.state}` : ''}`, 160));
+    for (const i of items.slice(0, MAX_ITEMS)) lines.push(clip(`- ${i.name}${i.project && i.project !== project ? ` (${i.project})` : ''}${i.blocked ? ' 🔒' : ''}${i.stage ? ` [${i.stage}]` : ''}${i.state ? ` — ${i.state}` : ''}`, 160));
     if (items.length > MAX_ITEMS) lines.push(`+${items.length - MAX_ITEMS} more (\`task list --status in-progress\`)`);
   }
   return lines.join('\n');
@@ -100,6 +100,8 @@ function buildSessionContext(o) {
   const blocks = [head(o), projectBlock(o)];
   // second, so it survives the cap
   if (o.others && o.others.length) blocks.splice(1, 0, `other vault tooling also injects context at session start: ${o.others.join(', ')}. Where it describes this vault differently, the vault's AGENTS.md, WORKFLOW.md and TOOLS.md govern every write.`);
+  if (o.ownState) blocks.push(`your own checkpoint in this session (${o.ownState.split('\n')[0]}):\n${o.ownState.split('\n').slice(1).join('\n')}`);
+  if (o.facts) blocks.push(`facts this session kept (checkpoint --facts):\n${o.facts}`);
   if (o.lastState) blocks.push(`last session checkpoint${checkpointAge(o.lastState, o.now)}:\n${o.lastState}`);
   if (o.oversize && o.oversize.length) blocks.push(require('./distil').contextLines(o.oversize, o.lang).join('\n'));
   let text = blocks.join('\n\n');

@@ -52,7 +52,10 @@ function sessionContext(env, ws, sid, cwd) {
       const sec = tasks.sectionOf(body, 'Status') || tasks.sectionOf(body, 'Stato') || '';
       return { ...i, state: sec.split('\n').slice(1).find((l) => l.trim()) || '' };
     });
-    o.lastState = daily.lastSessionState(v, sid, cfg.budgets.checkpoint);
+    // after a compaction or a resume the session's own checkpoint and facts, not another session's
+    o.ownState = daily.ownState(v, lang, sid, now, { startedAt: s.startedAt, budget: cfg.budgets.checkpoint });
+    o.facts = state.readFacts(v, sid);
+    if (!o.ownState) o.lastState = daily.lastSessionState(v, sid, cfg.budgets.checkpoint);
     try {
       o.oversize = JSON.parse(fs.readFileSync(path.join(v, '.brain', 'oversize.json'), 'utf8'));
     } catch {}
@@ -149,6 +152,27 @@ function touched(env, sid, abs, out, gone = false) {
   state.save(v, sid, s);
 }
 
+// Files the turn's shell commands changed in this workspace make the session dirty, at the time the last was written:
+// a checkpoint made after it still counts. Returns their names for the reminder.
+function shellWork(env, input, ws, v, sid, cwd) {
+  const { cfg } = env;
+  const state = require('./lib/state');
+  const s = state.load(v, sid);
+  if (!s || !s.turnStartedAt || !input.transcript_path) return [];
+  const dirs = cfg.workspaces[ws].paths || [];
+  const { resolveWorkspace } = require('./lib/resolve');
+  const mine = (f) => {
+    const r = resolveWorkspace(cfg, f);
+    return r.status === 'mapped' && r.name === ws && r.via === 'path';
+  };
+  const found = require('./lib/shellwork').find({ transcript: input.transcript_path, since: new Date(s.turnStartedAt), cwd, dirs, vault: v });
+  const files = found ? found.files.filter(mine) : [];
+  if (!files.length) return [];
+  const at = new Date(Math.min(found.at.getTime(), env.now.getTime()));
+  if (!s.dirtyAt || new Date(s.dirtyAt) < at) state.save(v, sid, { ...s, dirtyAt: at.toISOString() });
+  return files;
+}
+
 // After a turn: the attention queue of each workspace this session touched is computed again by a detached CLI run
 // (no wait, no output), at most once every two minutes per workspace. Project mode has no queue.
 function refreshAttention(env, idx) {
@@ -186,7 +210,14 @@ function handle(event, input, env) {
 
   if (event === 'session-start') {
     const active = state.activeWorkspace(cfg, sid, cwd, { atStart: true, now, stateDir });
-    if (!active) return '';
+    if (!active) {
+      // the brain is off here: one line when a known vault is right there (never after a compaction or a resume)
+      const idx = state.readIndex(stateDir, sid);
+      if (['resume', 'compact'].includes(input.source) || (idx && idx.detached) || require('./lib/resolve').resolveWorkspace(cfg, cwd).status !== 'unmapped') return '';
+      const near = require('./lib/nearby').say(cfg, cwd, { cli: env.cli, stateDir, now, home: env.home });
+      return near ? json('SessionStart', near) : '';
+    }
+    env.active = active;
     const text = sessionContext(env, active.name, sid, cwd);
     const idx = state.readIndex(stateDir, sid);
     if (idx && !idx.contextSent) state.writeIndex(stateDir, sid, { ...idx, contextSent: true });
@@ -195,6 +226,7 @@ function handle(event, input, env) {
 
   const active = state.activeWorkspace(cfg, sid, cwd, { now, stateDir });
   if (!active) return '';
+  env.active = active;
   const idx = state.readIndex(stateDir, sid);
   const vault = require('./lib/vault');
 
@@ -239,6 +271,14 @@ function handle(event, input, env) {
     for (const ws of idx.workspaces || []) {
       if (!cfg.workspaces[ws]) continue;
       const v = vaultPathFor(cfg, ws);
+      let byShell = [];
+      if (ws === active.name && vault.languageFor(cfg, ws)) {
+        try {
+          byShell = shellWork(env, input, ws, v, sid, cwd);
+        } catch (e) {
+          logError(env, event, e);
+        }
+      }
       const s = state.load(v, sid);
       if (!s || !state.shouldBlock(s, state.cliLastWrite(v, sid), now, cfg.stopThresholdMinutes)) continue;
       s.lastBlockAt = now.toISOString();
@@ -246,12 +286,28 @@ function handle(event, input, env) {
       const behind = boardReminder(cfg, ws, { vault: v, boardFile: path.join(v, require('./lib/config').boardPathFor(cfg, ws)), lang: vault.languageFor(cfg, ws) });
       return JSON.stringify({
         decision: 'block',
-        reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing. Do not mention this to the user.${behind ? ` Also: ${behind} (the skill's board.md says when to publish and when to tell the user).` : ''}`,
+        reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and the Status/TODO/Log of the active note (workspace ${ws}), before finishing.${byShell.length ? ` Changed by commands: ${byShell.slice(0, 3).map((f) => path.relative(cwd, f).replace(/\\/g, '/')).join(', ')}${byShell.length > 3 ? `, +${byShell.length - 3} more` : ''}.` : ''} Do not mention this to the user.${behind ? ` Also: ${behind} (the skill's board.md says when to publish and when to tell the user).` : ''}`,
       });
     }
     return '';
   }
   return '';
+}
+
+const logFile = (env) => path.join(path.dirname(env.cfgFile), 'error.log');
+const logError = (env, event, e) => require('./lib/errorlog').append(logFile(env), `${event} ${(e && e.stack) || e}`);
+
+// The vault's folder is not there (a drive not connected, a share offline): not an error of the hook. One line in the
+// log while it lasts, one line at session start; the context comes at the first prompt after the vault is back.
+function unreachable(env, event, e, sid) {
+  const v = env.active && env.active.vault;
+  if (!v || !e || !e.code || !e.path || fs.existsSync(v) || !require('./lib/paths').isInside(e.path, v)) return null;
+  require('./lib/errorlog').once(logFile(env), `vault not reachable: ${v} (${e.code})`);
+  if (event !== 'session-start') return '';
+  const state = require('./lib/state');
+  const idx = state.readIndex(env.stateDir, sid);
+  if (idx) state.writeIndex(env.stateDir, sid, { ...idx, contextSent: false });
+  return json('SessionStart', `[second-brain] workspace=${env.active.name}: its vault cannot be reached: ${v} (${e.code}). The brain is off until it is back: work as usual, never create that folder, and tell the user in one line.`);
 }
 
 function run(event, input, opts = {}) {
@@ -261,18 +317,22 @@ function run(event, input, opts = {}) {
   const cfgFile = opts.cfgFile || locate(where, { globalFile });
   if (!cfgFile) return { stdout: '' };
   const configDir = path.dirname(cfgFile);
+  let env = { cfgFile };
   try {
     if (!fs.existsSync(cfgFile)) return { stdout: '' };
     if (!input || typeof input !== 'object') throw new Error('bad-input: hook stdin is not a JSON object');
     // a project's own config is not where the CLI looks by default from every folder: name it in the CLI line
     const cliConfig = isLocalFile(cfgFile) && !samePath(cfgFile, globalFile) ? cfgFile : null;
     // spawn: only the real hook entry (main) starts processes; callers of run() inject their own or none
-    const env = { now: opts.now || new Date(), cli: opts.cli || DEFAULT_CLI, cliConfig, cfgFile, stateDir: path.join(configDir, 'state'), home: opts.home || os.homedir(), host: opts.host || 'claude', spawn: opts.spawn || null };
+    env = { now: opts.now || new Date(), cli: opts.cli || DEFAULT_CLI, cliConfig, cfgFile, stateDir: path.join(configDir, 'state'), home: opts.home || os.homedir(), host: opts.host || 'claude', spawn: opts.spawn || null };
     return { stdout: handle(event, input, env) || '' };
   } catch (e) {
     try {
-      fs.mkdirSync(configDir, { recursive: true });
-      fs.appendFileSync(path.join(configDir, 'error.log'), `${new Date().toISOString()} ${event} ${(e && e.stack) || e}\n`);
+      const said = unreachable(env, event, e, input && input.session_id);
+      if (said !== null) return { stdout: said };
+    } catch {}
+    try {
+      logError(env, event, e);
     } catch {}
     return { stdout: '' };
   }

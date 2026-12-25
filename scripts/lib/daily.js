@@ -136,6 +136,23 @@ function lastSessionState(vault, excludeSid, budget = 600) {
   return null;
 }
 
+// This session's own checkpoint, for when its context was cut (a compaction, a resume): Status, Next, Open and the last
+// log lines of its latest section. null while nothing was written there yet.
+function ownState(vault, lang, sid, now = new Date(), { startedAt, budget = 600 } = {}) {
+  const from = startedAt ? ymd(new Date(startedAt)) : undefined;
+  const tomorrow = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  const sec = previousSection(vault, sid, tomorrow, from);
+  if (!sec) return null;
+  const blank = templates.load(lang, 'session.md').split(/\r?\n/);
+  const lines = sec.body.split(/\r?\n/);
+  const fields = lines.filter((l) => CHECKPOINT.test(l) && !blank.includes(l));
+  // the first log line only says when the session started
+  const log = lines.filter((l) => /^- \d{2}:\d{2} /.test(l)).slice(1).slice(-3);
+  if (!fields.length && !log.length) return null;
+  const text = [sec.name, ...fields, ...log].join('\n');
+  return text.length > budget * 2 ? text.slice(0, budget * 2 - 1) + '…' : text;
+}
+
 function rollover(vault, now = new Date(), days = 7) {
   const today = parseYmd(ymd(now)).getTime();
   const moved = [];
@@ -151,4 +168,4 @@ function rollover(vault, now = new Date(), days = 7) {
   return moved;
 }
 
-module.exports = { dailyPath, ensureSessionSection, previousSection, checkpoint, lastSessionState, rollover, sessionsIn, sid8 };
+module.exports = { dailyPath, ensureSessionSection, previousSection, checkpoint, lastSessionState, ownState, rollover, sessionsIn, sid8 };

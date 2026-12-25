@@ -20,6 +20,7 @@ function defaults() {
     capturePatterns: ['docs/superpowers/specs/', 'docs/superpowers/plans/'],
     workspaces: {},
     ignore: [],
+    distilTargets: [],
   };
 }
 
@@ -122,6 +123,15 @@ function boardPathFor(cfg, name) {
   return ws.board ?? DEFAULT_BOARD;
 }
 
+// Destinations for lessons besides the ones `distil` finds: the workspace's own, then the ones of every workspace.
+function distilTargetsFor(cfg, name) {
+  const own = ((cfg.workspaces || {})[name] || {}).distilTargets;
+  const valid = (l) => (Array.isArray(l) ? l : []).filter((t) => t && typeof t.name === 'string' && typeof t.path === 'string').map((t) => ({ name: t.name, path: expandHome(t.path), when: typeof t.when === 'string' ? t.when : '' }));
+  const out = valid(own);
+  for (const t of valid(cfg.distilTargets)) if (!out.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) out.push(t);
+  return out;
+}
+
 const DEFAULT_REMOTE_TTL_HOURS = 6;
 
 // `workspaces.<name>.attention`: { outputs: [{ type: 'feed', dir: '<absolute folder>' }], remoteTtlHours: 6 }.
@@ -154,5 +164,5 @@ function assertWorkspaceName(name) {
 
 module.exports = {
   DEFAULT_BOARD, defaults, configPath, configDir, stateDir, loadConfig, saveConfig, localConfigFile,
-  vaultPathFor, boardPathFor, assertWorkspaceName, attentionFor, DEFAULT_REMOTE_TTL_HOURS,
+  vaultPathFor, boardPathFor, assertWorkspaceName, attentionFor, distilTargetsFor, DEFAULT_REMOTE_TTL_HOURS,
 };

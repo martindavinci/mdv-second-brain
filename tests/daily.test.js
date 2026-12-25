@@ -142,3 +142,16 @@ test('a daily saved with CRLF carries clean lines', () => {
   const next = daily.ensureSessionSection(v, 'en', 'aaaaaaaa', new Date(2026, 9, 22, 8, 30));
   assert.match(read(next.file), /- Status: half\n/);
 });
+
+test('ownState: the session\'s own fields and last log lines, null while nothing was written', () => {
+  const { vault: v } = makeVault();
+  const now = new Date(2026, 9, 21, 9, 0);
+  daily.checkpoint(v, 'en', 'other111', { status: 'not mine' }, now);
+  daily.ensureSessionSection(v, 'en', 'mine2222', now);
+  assert.equal(daily.ownState(v, 'en', 'mine2222', now), null);
+  daily.checkpoint(v, 'en', 'mine2222', { status: 'parser half done', log: 'one' }, now);
+  for (const log of ['two', 'three', 'four']) daily.checkpoint(v, 'en', 'mine2222', { log }, now);
+  assert.equal(daily.ownState(v, 'en', 'mine2222', now), '2026-10-21\n- Status: parser half done\n- 09:00 two\n- 09:00 three\n- 09:00 four');
+  // resumed the next day, before anything is written there
+  assert.match(daily.ownState(v, 'en', 'mine2222', new Date(2026, 9, 22, 9, 0), { startedAt: now.toISOString() }), /parser half done/);
+});

@@ -369,3 +369,31 @@ test('resources held by other sessions: in the context at start, and once at the
   assert.match(ctxOf(e.call('prompt', { cwd, prompt: 'go' }, 7)), /^held by others: none now$/);
   assert.equal(e.call('prompt', { cwd, prompt: 'go' }, 8), '');
 });
+
+test('after a compaction a session gets its own checkpoint and facts, not another session\'s', async () => {
+  const e = env();
+  const { main } = require('../scripts/brain');
+  const { io } = require('./helpers');
+  const cwd = join(e.t, 'alpha-code', 'repo');
+  const brain = async (sid, ...args) => {
+    const o = io();
+    const code = await main(['--config', e.cfgFile, '--session', sid, 'checkpoint', ...args], { cwd, ...o, now: e.at(1) });
+    return { code, out: o.text(), err: o.errText() };
+  };
+  e.call('session-start', { cwd, source: 'startup' });
+  await brain('sess-0001-abcdef', '--status', 'parser half done', '--next', 'the CLI');
+  await brain('othr-0002-zzzzzz', '--status', 'writing invoices', '--facts', 'the other build runs on vm2');
+  write(join(e.t, 'facts.md'), 'live commit: abc1234\nnever restart during the day\n');
+  assert.match((await brain('sess-0001-abcdef', '--facts-file', join(e.t, 'facts.md'))).out, /facts kept/);
+  const c = ctxOf(e.call('session-start', { cwd, source: 'compact' }, 5));
+  assert.match(c, /your own checkpoint in this session \(2026-10-21\):\n- Status: parser half done\n- Next: the CLI/);
+  assert.match(c, /facts this session kept \(checkpoint --facts\):\nlive commit: abc1234\nnever restart during the day/);
+  assert.doesNotMatch(c, /writing invoices|vm2|last session checkpoint/);
+  // a new session still gets the last one's state, never its facts
+  const n = ctxOf(e.call('session-start', { session_id: 'next-0003-yyyyyy', cwd, source: 'startup' }, 6));
+  assert.match(n, /last session checkpoint/);
+  assert.doesNotMatch(n, /abc1234/);
+  assert.match((await brain('sess-0001-abcdef', '--facts', 'x'.repeat(1501))).err, /facts too long: 1501 characters, at most 1500/);
+  assert.match((await brain('sess-0001-abcdef', '--facts', 'none')).out, /facts cleared/);
+  assert.doesNotMatch(ctxOf(e.call('session-start', { cwd, source: 'compact' }, 7)), /facts this session kept/);
+});

@@ -69,6 +69,8 @@ function ensure(env, name, language, repair = false) {
     return vault.ensureVault(env.cfg, name, { language, cfgFile: env.cfgFile, repair });
   } catch (e) {
     if (e.message === 'language-required') throw languageError(name);
+    const v = config.vaultPathFor(env.cfg, name);
+    if (e.code && e.path && !fs.existsSync(v) && isInside(e.path, v) && !['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new CliError(8, `vault not reachable: ${v} (${e.code}) — connect its drive, or give the workspace another folder: brain workspace add ${name} --vault <folder>`);
     throw e;
   }
 }
@@ -128,7 +130,7 @@ function routingWarning(env, ws) {
 
 // What a move did: the lane, a card moved alone, the checkbox ticked (or why none was) in the linked note section.
 function moveReport(r, status) {
-  const lines = [`${r.name} → ${status}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
+  const lines = [`${r.name} → ${status}${r.unproven ? ` (stage ${r.unproven}: nothing says it was tried; brain task stage "${r.name}" tested --proof "<proof>")` : ''}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
   if (r.ticked) lines.push(`ticked in ${r.ticked.note}#${r.ticked.heading}: ${r.ticked.line}`);
   if (r.todoOpen) {
     const t = r.todoOpen;
@@ -164,7 +166,7 @@ function cmdItems(env, kind, sub, args) {
     case 'list': {
       if (kind === 'feature') throw new CliError(2, 'use: brain search <text> --type feature');
       const items = tasks.listItems(ctx, { kind, status: str(flags.status), project: str(flags.project), blocked: flags.blocked ? true : undefined });
-      return out(env, items, items.length ? items.map((i) => `- ${i.name} [${i.status}]${i.blocked ? ' 🔒' : ''}${i.project ? ` (${i.project})` : ''}`).join('\n') : 'nothing');
+      return out(env, items, items.length ? items.map((i) => `- ${i.name} [${i.status}${i.stage ? ` · ${i.stage}` : ''}]${i.blocked ? ' 🔒' : ''}${i.project ? ` (${i.project})` : ''}`).join('\n') : 'nothing');
     }
     case 'show': {
       const max = Number(str(flags['max-chars']) || 4000);
@@ -179,6 +181,10 @@ function cmdItems(env, kind, sub, args) {
       if (flags.reason === true) throw new CliError(2, '--reason needs a text');
       const r = tasks.moveItem(ctx, itemName(), status, { commits: list(flags.commit), reason: str(flags.reason) });
       return out(env, r, moveReport(r, status));
+    }
+    case 'stage': {
+      const r = tasks.setStage(ctx, itemName(), requireArg(args[1], 'stage'), { proof: str(flags.proof) });
+      return out(env, r, `${r.name}: ${r.stage}`);
     }
     case 'block':
     case 'unblock': {
@@ -355,8 +361,8 @@ function cmdWorkspace(env, sub, args) {
       return out(env, { workspace: name }, `workspace ${name}: ${ws.paths.length} path(s)`);
     }
     case 'list': {
-      const rows = Object.keys(cfg.workspaces).map((n) => ({ name: n, vault: config.vaultPathFor(cfg, n) }));
-      return out(env, rows, rows.length ? rows.map((r) => `- ${r.name} → ${r.vault}`).join('\n') : 'no workspaces');
+      const rows = Object.keys(cfg.workspaces).map((n) => ({ name: n, vault: config.vaultPathFor(cfg, n), there: fs.existsSync(config.vaultPathFor(cfg, n)) }));
+      return out(env, rows, rows.length ? rows.map((r) => `- ${r.name} → ${r.vault}${r.there ? '' : ' (not there now)'}`).join('\n') : 'no workspaces');
     }
     case 'map': {
       const p = path.resolve(env.cwd, requireArg(args[0], 'path'));
@@ -706,6 +712,17 @@ function cmdCheck(env, args) {
   return out(env, value, lines.join('\n') || (want ? `no playbooks linked or suggested for ${projectName(want)}` : 'no project links a playbook'));
 }
 
+// The hooks' errors, grouped. The log is one for every workspace: what names another one's vault is only counted.
+function hookErrors(env) {
+  const all = require('./lib/errorlog').group(path.join(path.dirname(env.cfgFile), 'error.log'), { now: env.now || new Date() });
+  const { name } = workspaceCtx(env);
+  const fold = (s) => s.replace(/\\/g, '/').toLowerCase();
+  const own = fold(config.vaultPathFor(env.cfg, name));
+  const foreign = Object.keys(env.cfg.workspaces).filter((n) => n !== name).map((n) => fold(config.vaultPathFor(env.cfg, n)));
+  const isOther = (m) => !fold(m).includes(own) && foreign.some((v) => fold(m).includes(v));
+  return { hookErrors: all.filter((e) => !isOther(e.message)), otherHookErrors: all.filter((e) => isOther(e.message)).reduce((n, e) => n + e.count, 0) };
+}
+
 function cmdHealth(env) {
   const { ctx } = workspaceCtx(env);
   const fix = !!env.flags.fix;
@@ -717,6 +734,7 @@ function cmdHealth(env) {
   r.playbookSuggestions = report.filter((p) => p.suggestions.length).map((p) => ({ project: p.project, playbooks: p.suggestions }));
   r.brokenChecks = report.flatMap((p) => p.results.flatMap((x) => x.broken.map((b) => ({ project: p.project, playbook: x.playbook, ...b }))));
   if (fix && (r.fixed.length || r.removedFolders.length)) state.markCliWrite(ctx.vault, ctx.sid);
+  Object.assign(r, hookErrors(env));
   const lines = [];
   const block = (label, items, show = (x) => x) => {
     if (!items.length) return;
@@ -730,6 +748,8 @@ function cmdHealth(env) {
   block('playbook checks failing (brain check <project>)', r.playbooks, (p) => `${p.project} — [[${p.playbook}]]: ${p.missing ? 'not found' : p.failed.join(', ')}`);
   block('repos matching a playbook they do not link (ask the user)', r.playbookSuggestions, (p) => `${p.project} — ${p.playbooks.map((n) => `[[${n}]]`).join(', ')}`);
   block('broken playbook check lines', r.brokenChecks, (b) => `[[${b.playbook}]] ${b.id || ''}: ${b.reason}`);
+  block('hook errors of the last 14 days', r.hookErrors, (e) => `${e.message} — ${e.count}×, last ${hhmmOf(e.last, env.now)}`);
+  if (r.otherHookErrors) lines.push(`hook errors about another workspace's vault: ${r.otherHookErrors} (brain workspace list says which vault is not there)`);
   block('without frontmatter', r.noFrontmatter);
   block('duplicate names', r.duplicates, (d) => `${d.name}: ${d.files.join(', ')}`);
   block('empty folders', r.emptyFolders);
@@ -995,7 +1015,9 @@ function cmdCheckpoint(env) {
   const { name: ws, ctx } = workspaceCtx(env);
   const fields = { status: str(env.flags.status), next: str(env.flags.next), open: str(env.flags.open), log: str(env.flags.log) };
   const ask = str(env.flags.ask);
-  if (!Object.values(fields).some(Boolean) && !ask) throw new CliError(2, 'usage: brain checkpoint [--status …] [--next …] [--open …] [--log …] [--ask "<question>"]');
+  const factsFile = str(env.flags['facts-file']);
+  const facts = factsFile ? readTextFile(path.resolve(env.cwd, factsFile)) : str(env.flags.facts);
+  if (!Object.values(fields).some(Boolean) && !ask && facts === undefined) throw new CliError(2, 'usage: brain checkpoint [--status …] [--next …] [--open …] [--log …] [--facts …|--facts-file <path>] [--ask "<question>"]');
   if (ask && env.cfg.local) throw new CliError(2, 'project mode: questions go to the attention queue of a workspace, which project mode does not have; ask the user at the end of the reply instead');
   const value = {};
   const lines = [];
@@ -1004,6 +1026,12 @@ function cmdCheckpoint(env) {
     Object.assign(value, daily.checkpoint(ctx.vault, ctx.lang, sid, fields, env.now || new Date(), { startedAt: s && s.startedAt }));
     state.markCliWrite(ctx.vault, sid);
     lines.push('checkpoint saved');
+  }
+  if (facts !== undefined) {
+    const clear = facts.trim().toLowerCase() === 'none';
+    state.writeFacts(ctx.vault, sid, clear ? '' : requireArg(facts.trim(), 'facts (none clears them)'));
+    value.facts = !clear;
+    lines.push(clear ? 'facts cleared' : 'facts kept: they come back after a compaction or a resume of this session');
   }
   const held = require('./lib/resources').mine(ctx.vault, holderOf(env), env.now || new Date());
   if (held.length) {
@@ -1032,31 +1060,9 @@ function cmdAttention(env, sub, args) {
     return attentionCommand(env, sub, args);
   } catch (e) {
     const err = e instanceof CliError ? e : ERRORS[e.message] ? ERRORS[e.message](e, env.now) : e;
-    logOnce(path.join(path.dirname(env.cfgFile), 'error.log'), `attention --refresh: ${(err && err.message) || err}`);
+    require('./lib/errorlog').once(path.join(path.dirname(env.cfgFile), 'error.log'), `attention --refresh: ${(err && err.message) || err}`);
     return undefined;
   }
-}
-
-// Appends the line unless the end of the log already holds it.
-function logOnce(file, message) {
-  let tail = '';
-  try {
-    const fd = fs.openSync(file, 'r');
-    try {
-      const size = fs.fstatSync(fd).size;
-      const buf = Buffer.alloc(Math.min(size, 4096));
-      fs.readSync(fd, buf, 0, buf.length, size - buf.length);
-      tail = buf.toString('utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {}
-  if (tail.includes(message)) return;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${new Date().toISOString()} ${message}
-`);
-  } catch {}
 }
 
 function attentionCommand(env, sub, args) {
@@ -1253,18 +1259,74 @@ function cmdTimeline(env) {
   return out(env, { from: from.toISOString(), rows: tl.rows, totals: tl.totals }, steps.text(tl, { title, sessions: all }));
 }
 
-// Where each lesson goes: possible duplicates and the destinations that exist for the cwd. Read only.
+// Where each lesson goes: possible duplicates and the destinations that exist for the cwd, who is on them now. No lesson is written.
 function cmdDistil(env, args) {
   const lessons = require('./lib/lessons');
   const { name: ws, ctx } = workspaceCtx(env);
   const file = str(env.flags['text-file']);
+  const home = env.home || require('node:os').homedir();
+  if (['target', 'path', 'when', 'forget', 'all'].some((k) => k in env.flags)) {
+    if (file || args.length) throw new CliError(2, 'a destination and a lesson are two commands: brain distil --target <name> --path <folder> --when "<lessons>", then brain distil "<lesson>"');
+    return distilTarget(env, ws, home);
+  }
   const list = file
     ? readTextFile(path.resolve(env.cwd, file)).split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim()).filter(Boolean)
     : [requireArg(args.join(' ').trim(), 'lesson text (or --text-file with one lesson per line)')];
-  const dest = lessons.destinations({ cwd: env.cwd, home: env.home || require('node:os').homedir(), vault: ctx.vault, project: cwdProject(env, ws) });
-  const files = [...dest.repo, ...dest.memory, ...dest.machine];
-  const res = list.map((lesson) => ({ lesson, duplicates: lessons.duplicates(lesson, { vault: ctx.vault, files }) }));
-  return out(env, { lessons: res, destinations: dest }, res.map((r) => lessons.text(r.lesson, r.duplicates, dest)).join('\n\n'));
+  const now = env.now || new Date();
+  const dest = lessons.destinations({ cwd: env.cwd, home, vault: ctx.vault, project: cwdProject(env, ws), targets: config.distilTargetsFor(env.cfg, ws) });
+  const files = [...new Set([...dest.repo, ...dest.memory, ...dest.machine, ...dest.targets.flatMap((t) => lessons.targetFiles(t.path))])];
+  let asked = [];
+  try {
+    asked = lessons.others(ctx.vault, list, holderOf(env), now);
+  } catch {
+    // a busy or read-only vault: the answer comes without the other sessions' lessons
+  }
+  const held = heldDestinations(env, ctx, dest, now);
+  const res = list.map((lesson, i) => ({ lesson, duplicates: lessons.duplicates(lesson, { vault: ctx.vault, files }), asked: asked[i] || [] }));
+  return out(env, { lessons: res, destinations: dest, held }, res.map((r) => lessons.text(r.lesson, r.duplicates, dest, { asked: r.asked, held, now })).join('\n\n'));
+}
+
+// The destinations another agent holds: a claimed vault note, or a claimed resource with the name of the destination.
+function heldDestinations(env, ctx, dest, now) {
+  const resources = require('./lib/resources');
+  const claims = require('./lib/claims');
+  const me = (ctx.agent || claims.MAIN).toLowerCase();
+  const all = [...dest.repo, ...dest.memory, ...dest.machine, ...dest.targets.map((t) => t.path)];
+  const names = new Set([...all, ...all.map((f) => path.basename(f)), ...dest.targets.map((t) => t.name)].filter((n) => n !== 'SKILL.md').map((n) => n.replace(/\\/g, '/').toLowerCase()));
+  return [
+    ...claims.list(ctx.vault, now).filter((c) => dest.vault.includes(c.file) && String(c.agent).toLowerCase() !== me).map((c) => `${c.file} — ${c.agent} until ${hhmmOf(c.until, now)}`),
+    ...resources.others(ctx.vault, holderOf(env), now).filter((c) => names.has(c.name.replace(/\\/g, '/').toLowerCase())).map((c) => resources.describe(c, now)),
+  ];
+}
+
+// A destination of the user's (the source of a plugin, a folder of skills), for this workspace or for all of them.
+function distilTarget(env, ws, home) {
+  const { cfg, flags } = env;
+  const list = (ts) => (ts.length ? ts.map((t) => `- ${t.name}${t.when ? ` (${t.when})` : ''}: ${t.path}`).join('\n') : 'no destinations of yours');
+  if (flags.target === undefined || flags.target === true) {
+    if (['path', 'when', 'forget', 'all'].some((k) => k in flags)) throw new CliError(2, 'missing --target <name>');
+    const ts = config.distilTargetsFor(cfg, ws);
+    return out(env, ts, list(ts));
+  }
+  const name = requireArg((str(flags.target) || '').trim(), '--target <name>');
+  const holder = flags.all ? cfg : cfg.workspaces[ws];
+  const own = Array.isArray(holder.distilTargets) ? holder.distilTargets : [];
+  const same = (t) => t && String(t.name).toLowerCase() === name.toLowerCase();
+  const old = own.find(same);
+  if (flags.forget) {
+    if (!old) throw new CliError(2, `no destination ${name}${flags.all ? ' for every workspace' : ' in this workspace (--all for one of every workspace)'}`);
+    holder.distilTargets = own.filter((t) => !same(t));
+    config.saveConfig(cfg, env.cfgFile);
+    return out(env, { forgotten: name }, `destination removed: ${name}`);
+  }
+  const where = str(flags.path) ? path.resolve(env.cwd, str(flags.path)) : old && old.path;
+  requireArg(where, '--path <folder or file>');
+  if (!fs.existsSync(where)) throw new CliError(2, `no such folder or file: ${where}`);
+  if (require('./lib/lessons').isPluginCopy(where, home)) throw new CliError(2, `${where} is an installed copy, replaced at the next update: give the folder of the source`);
+  const t = { name: old ? old.name : name, path: where, when: str(flags.when) || (old && old.when) || '' };
+  holder.distilTargets = old ? own.map((x) => (same(x) ? t : x)) : [...own, t];
+  config.saveConfig(cfg, env.cfgFile);
+  return out(env, t, `destination saved${flags.all ? ' for every workspace' : ''}: ${t.name} → ${t.path}`);
 }
 
 // Mutating commands run under the vault lock (another session may be writing the same files).
@@ -1332,6 +1394,9 @@ const ERRORS = {
   'card-only-flags': () => new CliError(2, '--commit and --reason are for tasks and issues; this card belongs to another kind of note'),
   'questions-file-taken': (e) => new CliError(2, `${e.file} exists and is not a questions note: rename it, or add type: questions and to: <group> to its frontmatter`),
   'todo-not-found': (e) => new CliError(2, `--todo: no note named "${e.note}"`),
+  'bad-stage': () => new CliError(2, 'bad stage: written | built | tested | live'),
+  'stage-needs-proof': (e) => new CliError(2, `${e.stage} needs --proof "<what shows it>": a test run, a screenshot, who tried it`),
+  'facts-too-long': (e) => new CliError(2, `facts too long: ${e.length} characters, at most ${e.max}; keep only what cannot be found again`),
   'bad-status': () => new CliError(2, 'bad status: use todo | in-progress | completed | discarded'),
   'bad-kind': () => new CliError(2, 'bad kind'),
   'empty-title': () => new CliError(2, 'empty title'),

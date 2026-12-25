@@ -39,6 +39,28 @@ function cliLastWrite(vault, sid) {
   }
 }
 
+// --- facts of a session (paths, commits live now, rules in force), read back after a compaction ---
+
+const FACTS_MAX = 1500;
+const factsFile = (vault, sid) => path.join(stateDirOf(vault), `${safeSid(sid)}.facts.md`);
+
+function readFacts(vault, sid) {
+  try {
+    return fs.readFileSync(factsFile(vault, sid), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Replaces the session's facts; empty text removes them.
+function writeFacts(vault, sid, text) {
+  const said = String(text).replace(/\r\n/g, '\n').trim();
+  if (said.length > FACTS_MAX) throw Object.assign(new Error('facts-too-long'), { length: said.length, max: FACTS_MAX });
+  if (!said) return fs.rmSync(factsFile(vault, sid), { force: true });
+  fs.mkdirSync(stateDirOf(vault), { recursive: true });
+  fs.writeFileSync(factsFile(vault, sid), said + '\n');
+}
+
 // --- per-vault session state ---
 
 const stateFile = (vault, sid) => path.join(stateDirOf(vault), `${safeSid(sid)}.json`);
@@ -181,7 +203,7 @@ function prune(vault, stateDir, now = new Date(), days = 30) {
 }
 
 module.exports = {
-  prune,
+  prune, readFacts, writeFacts, FACTS_MAX,
   PENDING_TTL_MS, stateDirOf, markCliWrite, cliLastWrite, load, save, fresh, update, markDirty, markFlushed, shouldBlock,
   readIndex, writeIndex, bindSession, detachSession, addWorkspace, writePending, consumePending, activeWorkspace,
 };

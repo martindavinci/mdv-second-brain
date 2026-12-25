@@ -58,3 +58,62 @@ test('cli distil prints duplicates and destinations, writes nothing', async () =
   await main(['--config', m.cfgFile, 'distil', '--text-file', join(m.t, 'l.txt')], { cwd: m.repo, ...p, home: m.home });
   assert.equal(p.text().match(/^lesson: /gm).length, 2);
 });
+
+const run = async (m, args, more = {}) => {
+  const o = io();
+  const code = await main(['--config', m.cfgFile, ...args], { cwd: m.repo, ...o, home: m.home, ...more });
+  return { code, out: o.text(), err: o.errText() };
+};
+
+test('destinations of the user: saved, listed, searched for duplicates, removed', async () => {
+  const m = setup();
+  const src = join(m.t, 'plugin-src');
+  write(join(src, 'skills', 'image', 'SKILL.md'), '# image\n\n- Export the images in two sizes before packing them together.\n');
+  const add = await run(m, ['distil', '--target', 'image plugin', '--path', src, '--when', 'how to use the image tool']);
+  assert.equal(add.code, 0, add.err);
+  assert.equal(add.out, `destination saved: image plugin → ${src}\n`);
+  const d = await run(m, ['distil', 'export the images in two sizes before packing']);
+  assert.match(d.out, /possible duplicates:\n- .*SKILL\.md:3 — /);
+  assert.ok(d.out.includes(`- image plugin (how to use the image tool): ${src}\n`) || d.out.endsWith(`- image plugin (how to use the image tool): ${src}\n`), d.out);
+  // only the text changes: the folder stays
+  await run(m, ['distil', '--target', 'Image Plugin', '--when', 'images']);
+  assert.equal((await run(m, ['distil', '--target'])).out, `- image plugin (images): ${src}\n`);
+  assert.equal((await run(m, ['distil', '--target', 'image plugin', '--forget', '--all'])).code, 2);
+  assert.equal((await run(m, ['distil', '--target', 'image plugin', '--forget'])).code, 0);
+  assert.equal((await run(m, ['distil', '--target'])).out, 'no destinations of yours\n');
+});
+
+test('a destination for every workspace; an installed copy, a missing folder and a lesson with it are refused', async () => {
+  const m = setup();
+  const src = join(m.t, 'src');
+  fs.mkdirSync(src);
+  assert.match((await run(m, ['distil', '--target', 'tools', '--path', src, '--all'])).out, /saved for every workspace/);
+  assert.equal(JSON.parse(fs.readFileSync(m.cfgFile, 'utf8')).distilTargets.length, 1);
+  assert.match((await run(m, ['distil', 'rename the tables'])).out, /- tools: .*src/);
+  const copy = join(m.home, '.claude', 'plugins', 'cache', 'x', '1.0.0');
+  fs.mkdirSync(copy, { recursive: true });
+  assert.match((await run(m, ['distil', '--target', 'x', '--path', copy])).err, /installed copy, replaced at the next update/);
+  assert.equal((await run(m, ['distil', '--target', 'x', '--path', join(m.t, 'nowhere')])).code, 2);
+  assert.match((await run(m, ['distil', 'a lesson', '--target', 'x', '--path', src])).err, /two commands/);
+  assert.equal((await run(m, ['distil', '--path', src])).code, 2);
+});
+
+test('a lesson another session is placing is shown, the own one is not; it is forgotten after a day', async () => {
+  const m = setup();
+  const now = new Date(2026, 9, 21, 10, 0);
+  const ask = (sid, text, hours = 0) => run(m, ['--session', sid, 'distil', text], { now: new Date(now.getTime() + hours * 3600000) });
+  assert.doesNotMatch((await ask('aaaaaaaa-1', 'restart the worker after changing the message format')).out, /another session/);
+  assert.doesNotMatch((await ask('aaaaaaaa-1', 'restart the worker after changing the message format')).out, /another session/);
+  assert.match((await ask('bbbbbbbb-2', 'after a message format change restart the worker', 1)).out, /another session is placing much the same \(look where it went before writing\):\n- session:aaaaaaaa at 10:00 — restart the worker/);
+  assert.doesNotMatch((await ask('cccccccc-3', 'the invoices need a page number', 1)).out, /another session/);
+  assert.doesNotMatch((await ask('dddddddd-4', 'restart the worker after changing the message format', 26)).out, /another session/);
+});
+
+test('a claimed destination is named: a vault note another agent holds, a resource with its file name', async () => {
+  const m = setup();
+  require('../scripts/lib/claims').claim(m.vault, join(m.vault, 'DECISIONS.md'), 'helper');
+  require('../scripts/lib/resources').claim(m.vault, ['CLAUDE.md', 'vm'], 'session:other-ss');
+  const d = await run(m, ['--session', 'aaaaaaaa-1', 'distil', 'rename the database tables']);
+  assert.match(d.out, /being written now \(wait, or pick another\):\n- DECISIONS\.md — helper until .*\n- CLAUDE\.md \(session:other-ss since /);
+  assert.doesNotMatch(d.out, /- vm/);
+});

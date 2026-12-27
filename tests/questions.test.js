@@ -61,10 +61,10 @@ test('cli question add / list / export --out / done', async () => {
   };
   let r = await run(['add', 'Is', 'the', 'API', 'versioned?', '--to', 'Backend']);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /question for Backend queued → 10_Notes\/Questions — Backend\.md/);
+  assert.match(r.out, /question #1 for Backend queued → 10_Notes\/Questions — Backend\.md/);
   assert.equal((await run(['add', 'x'])).code, 2, '--to is required');
   r = await run(['list']);
-  assert.match(r.out, /Backend: 1 open\n- 2026-06-02 — Is the API versioned\?/);
+  assert.match(r.out, /Backend: 1 open\n- #1 2026-06-02 — Is the API versioned\?/);
   r = await run(['export', '--to', 'Backend', '--out', 'to-backend.md']);
   assert.equal(r.code, 0, r.err);
   assert.match(read(join(m.code, 'to-backend.md')), /^# Questions for Backend/);
@@ -172,6 +172,6 @@ test('cli question export --out <folder>, import, done --status, list --all', as
   r = await run(['done', 'freeze', '--to', 'QA', '--status', 'superseded']);
   assert.equal(r.code, 0, r.err);
   r = await run(['list', '--all']);
-  assert.match(r.out, /QA: 0 open, 2 closed\n- 2026-06-02 — Ship on Friday\? → yes\n- 2026-06-02 — Need a freeze\? \[superseded\]/);
+  assert.match(r.out, /QA: 0 open, 2 closed\n- #1 2026-06-02 — Ship on Friday\? → yes\n- #2 2026-06-02 — Need a freeze\? \[superseded\]/);
   assert.equal((await run(['done', 'x', '--to', 'QA', '--status', 'maybe'])).code, 2);
 });

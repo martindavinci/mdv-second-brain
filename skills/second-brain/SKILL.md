@@ -25,6 +25,8 @@ CLI: `node "${CLAUDE_SKILL_DIR}/../../scripts/brain.js" --session ${CLAUDE_SESSI
 - Ideas → `brain idea add "<text>"`, never a card. Decided → `task add …` + `idea promote <id> --to "<Name>"`; dropped → `idea discard <id>`.
 - Spec/plan files written in chat → summary in the feature note (with the path), TODOs in the task; never a full copy.
 - Written is not tried: `brain task stage "<Name>" written|built|tested|live`; from `tested` on `--proof "<what shows it>"`, never without having seen it.
+- Several sessions at once: `task take "<Name>"` before you start a card (exit 9: another session has it), `brain sessions` for who is on what; work you leave to another: `hand-off add "<title>" --text "…"`; one you pick up: `hand-off done "<name>" --answer "…"`.
+- What a run found: `report add "<title>" --text "…" --distil "<lesson> → <where>"`, later `distil --reports`. Ready but off, or a placeholder value: `switch add`. What must stay true: `rule add "…" --check "<how>"`.
 - Long work: `brain step start "<step>"`/`step end` (`timeline`). Shared resources (build machine, device): `brain claim|release <name>`; exit 9: wait or ask.
 
 ## When a piece is done (level 2)

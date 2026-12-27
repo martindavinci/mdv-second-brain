@@ -8,10 +8,11 @@ const MAX_ITEMS = 5;
 const cliCmd = (cli, sid, cfgFile) => `node "${cli}"${cfgFile ? ` --config "${cfgFile}"` : ''} --session ${sid}`;
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
-function head({ ws, vault, lang, cli, cliConfig, sid, dailyFile, marker, needsInit }) {
+function head({ ws, vault, lang, cli, cliConfig, sid, dailyFile, marker, needsInit, short }) {
   const lines = [
     `[second-brain] workspace=${ws} vault=${vault} lang=${lang || 'unset'}`,
     `cli: ${cliCmd(cli, sid, cliConfig)}`,
+    ...(short ? ['short form, same session: `brain <command>`'] : []),
     `daily: ${dailyFile} — your section marker: ${marker}; update it only with \`checkpoint\` (any of --status/--next/--open/--log), never by editing the file`,
     'Read AGENTS.md, WORKFLOW.md and TOOLS.md of the vault once per context, before your first write there.',
     'Rules: (1) keep your checkpoint and cards current: planned work → `task add` now; when a piece is done, distil it and run `commit`.',
@@ -40,6 +41,8 @@ const ATTENTION = [
   ['stale-hub', (n) => `${n} outgrown hub${n === 1 ? '' : 's'}`],
   ['playbook-suggestion', (n) => `${n} playbook suggestion${n === 1 ? '' : 's'}`],
   ['stalled', (n) => `${n} stalled item${n === 1 ? '' : 's'}`],
+  ['switches', () => 'things ready but off'],
+  ['rules-due', () => 'rules to check again'],
   ['vault-unpushed', () => 'the vault to push'],
 ];
 const PROJECT_LINES = new Set(['stale-hub', 'playbook', 'playbook-suggestion']);
@@ -64,7 +67,7 @@ function attentionLine(cache, { now = new Date(), project = null } = {}) {
   return `${head}${items.length} items${tail}`;
 }
 
-function projectBlock({ project, projectNoteExists, relatedHints, inProgress, staleHub, playbookLines, attentionLine: waiting, resourcesLine, publicBoardLine }) {
+function projectBlock({ project, projectNoteExists, relatedHints, inProgress, staleHub, playbookLines, attentionLine: waiting, resourcesLine, publicBoardLine, handoffLine }) {
   const lines = [];
   if (project) lines.push(projectNoteExists ? `project: ${project} (hub 20_Projects/${project}.md)` : `project: ${project} — create 20_Projects/${project}.md (brain project add) when there is real content`);
   else lines.push('project: none (workspace level)');
@@ -72,6 +75,7 @@ function projectBlock({ project, projectNoteExists, relatedHints, inProgress, st
   for (const l of playbookLines || []) lines.push(l);
   if (waiting) lines.push(waiting);
   if (resourcesLine) lines.push(resourcesLine);
+  if (handoffLine) lines.push(handoffLine);
   if (publicBoardLine) lines.push(publicBoardLine);
   if (project && !projectNoteExists && relatedHints && relatedHints.length) {
     lines.push(`possibly related projects: ${relatedHints.join(', ')} — link them in the hub only if the work confirms it`);
@@ -79,7 +83,7 @@ function projectBlock({ project, projectNoteExists, relatedHints, inProgress, st
   const items = (inProgress || []).slice().sort((a, b) => (b.project === project) - (a.project === project));
   if (items.length) {
     lines.push('In Progress:');
-    for (const i of items.slice(0, MAX_ITEMS)) lines.push(clip(`- ${i.name}${i.project && i.project !== project ? ` (${i.project})` : ''}${i.blocked ? ' 🔒' : ''}${i.stage ? ` [${i.stage}]` : ''}${i.state ? ` — ${i.state}` : ''}`, 160));
+    for (const i of items.slice(0, MAX_ITEMS)) lines.push(clip(`- ${i.name}${i.project && i.project !== project ? ` (${i.project})` : ''}${i.blocked ? ' 🔒' : ''}${i.stage ? ` [${i.stage}]` : ''}${i.session ? ` [session ${i.session}]` : ''}${i.state ? ` — ${i.state}` : ''}`, 160));
     if (items.length > MAX_ITEMS) lines.push(`+${items.length - MAX_ITEMS} more (\`task list --status in-progress\`)`);
   }
   return lines.join('\n');

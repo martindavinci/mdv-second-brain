@@ -19,7 +19,7 @@ const DIRTY_DAYS = 3;
 const VAULT_DAYS = 3;
 const STALLED_DAYS = 14;
 const MAIN = new Set(['main', 'master']);
-const INFO = new Set(['stale-hub', 'playbook-suggestion', 'stalled', 'vault-unpushed']);
+const INFO = new Set(['stale-hub', 'playbook-suggestion', 'stalled', 'switches', 'rules-due', 'vault-unpushed']);
 // the only kind the CLI cannot see solved: it leaves the queue with `attention done`
 const DONE_KINDS = new Set(['question']);
 const MAX_TITLE = 200;
@@ -316,6 +316,19 @@ function outgoingItems(ctx, brain = () => null) {
   return [...groups].map(([key, g]) => item('questions-to-send', { ref: key, title: `${plural(g.n, 'question')} for ${g.to}`, detail: `oldest queued ${g.oldest}; the answers come back with brain question import <file>`, actions: [brain('Export', ['question', 'export', '--to', g.to]), openNote('Open note', g.file)] }));
 }
 
+// Things ready but off for two weeks, and rules nobody checked for three months: one item each.
+function registerItems(ctx, now) {
+  const reg = require('./registers');
+  const out = [];
+  const say = (kind, list, title, detail) => {
+    const all = reg.list({ ...ctx, now }, list, { days: reg.DAYS[list] }).sort((a, b) => reg.since(a).localeCompare(reg.since(b)));
+    if (all.length) out.push(item(kind, { title: title(all.length), detail: detail(all[0]), actions: [openNote('Open note', all[0].file)] }));
+  };
+  say('switches', 'switches', (n) => `${plural(n, 'thing')} ready but off`, (e) => `the oldest since ${e.date}: ${e.text}${e.decides ? ` (decides: ${e.decides})` : ''}`);
+  say('rules-due', 'rules', (n) => `${plural(n, 'rule')} to check again`, (e) => `not checked since ${reg.since(e)}: ${e.text}`);
+  return out;
+}
+
 function collectLocal(ctx, cfg, ws, opts = {}) {
   const now = opts.now || new Date();
   const brain = opts.brain || brainCommand({ cli: opts.cli, cfgFile: opts.cfgFile, ws });
@@ -333,6 +346,7 @@ function collectLocal(ctx, cfg, ws, opts = {}) {
   out.push(...stalledItems(ctx, now));
   out.push(...questionItems(ctx.vault, brain));
   out.push(...outgoingItems(ctx, brain));
+  out.push(...registerItems(ctx, now));
   return out;
 }
 

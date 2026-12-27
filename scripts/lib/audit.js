@@ -87,7 +87,7 @@ function run(ctx, { project, days, max = 30, repos = [] } = {}) {
     const raw = fs.readFileSync(file, 'utf8');
     if (GENERATED.test(raw)) continue;
     const { data } = frontmatter.parse(raw);
-    if (data['kanban-plugin'] !== undefined || ['task', 'issue', 'postmortem', 'daily'].includes(data.type)) continue;
+    if (data['kanban-plugin'] !== undefined || ['task', 'issue', 'postmortem', 'daily', 'report', 'handoff', 'switches', 'rules'].includes(data.type)) continue;
     const counts = countMarkers(raw);
     if (!Object.values(counts).some(Boolean)) continue;
     const rel = path.relative(ctx.vault, file).replace(/\\/g, '/');

@@ -250,10 +250,11 @@ function restate(ctx, text, kind, status) {
   return text.slice(0, m.index) + m[1] + said + after;
 }
 
-function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo }) {
+function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo, template }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
   const day = today(ctx);
-  const data = { type: kind };
+  const model = template ? templates.own(ctx, template, { title }) : null;
+  const data = { ...(model ? model.data : {}), type: kind };
   if (title !== name) data.title = title;
   if (kind === 'feature') data.lifecycle = lifecycle || 'proposed';
   else Object.assign(data, { status, completed_at: status === 'completed' || status === 'discarded' ? day : '', blocked: false });
@@ -264,7 +265,7 @@ function createNote(ctx, kind, { name, title = name, project, feature, status, l
   if (project) data.project = `[[${projectName(project)}]]`;
   if (todo) data.todo = todo;
   Object.assign(data, { created: day, updated: day });
-  let body = templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
+  let body = model ? model.body : templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
   if (status && status !== 'todo') body = restate(ctx, body, kind, status);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // 'wx': never replace a note that already exists
@@ -420,13 +421,27 @@ function afterWrite(ctx) {
 }
 
 // Where a new task, issue or feature would go, without writing: its file name, title and file.
-function planItem(ctx, kind, { title, project }) {
+const planItem = (ctx, kind, { title, project }) => planNote(ctx, KINDS[kind], { title, project });
+
+// Name and file of a new note in the folder `sub` of the project (of 10_Notes without one; '' for the folder itself).
+function planNote(ctx, sub, { title, project }) {
   const idx = scanNotes(ctx.vault);
   const text = titleText(title);
   const existing = lookup(idx, title);
   if (existing) throw nameTaken(noteName(title), existing);
   const name = freeName(idx, title);
-  return { name, title: text, shortened: isShortened(title), file: path.join(itemDir(ctx.vault, kind, project), `${name}.md`) };
+  return { name, title: text, shortened: isShortened(title), file: path.join(project ? path.join(ctx.vault, '20_Projects', projectName(project)) : path.join(ctx.vault, '10_Notes'), sub, `${name}.md`) };
+}
+
+// A loose note from a template of the vault.
+function addNote(ctx, { title, project, template }) {
+  const plan = planNote(ctx, '', { title, project });
+  const model = templates.own(ctx, template, { title: plan.title });
+  const day = today(ctx);
+  const data = { type: 'note', ...model.data, ...(plan.title !== plan.name ? { title: plan.title } : {}), ...(project ? { project: `[[${projectName(project)}]]` } : {}), created: day, updated: day };
+  fs.mkdirSync(path.dirname(plan.file), { recursive: true });
+  fs.writeFileSync(plan.file, frontmatter.stringify(data, model.body), { flag: 'wx' });
+  return plan;
 }
 
 // "<Note>[#<Heading>]" → the link a card keeps to the note section it comes from (heading default TODO).
@@ -438,14 +453,14 @@ function todoLink(ctx, raw) {
   return `[[${nameOf(file)}#${heading}]]`;
 }
 
-function addItem(ctx, kind, { title, project, feature, status = 'todo', todo }) {
+function addItem(ctx, kind, { title, project, feature, status = 'todo', todo, template }) {
   if (!ITEM_KINDS.includes(kind)) throw new Error('bad-kind');
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
   syncFromBoard(ctx);
   const { name, title: text, shortened } = planItem(ctx, kind, { title, project });
   const similar = similarItems(ctx, text);
   const link = todo ? todoLink(ctx, todo) : undefined;
-  const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link });
+  const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link, template });
   const list = openBoards(ctx);
   board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardText(ctx, name, text) });
   saveBoards(list);
@@ -801,7 +816,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 
 module.exports = {
   hasStockState,
-  KINDS, ITEM_KINDS, planItem, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
+  KINDS, ITEM_KINDS, planItem, planNote, addNote, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

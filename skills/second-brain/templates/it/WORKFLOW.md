@@ -23,6 +23,10 @@ Domande, letture, esplorazione e ritocchi banali non creano nulla.
 | Domanda per un altro team o persona | `brain question add --to <gruppo>`; `brain question export --to <gruppo> --out <cartella>/` scrive un file nuovo con le sole aperte da inviare; il file compilato torna con `brain question import <file> --to <gruppo>`; poi le risposte non più necessarie vanno segnate `--status superseded` e quelle che cambiano il rilasciato `--status changes-released` (`brain question done`) |
 | Lezione a fine lavoro | `brain distil "<lezione>"` mostra le righe che la dicono già e dove può andare: la repo (come ci si lavora), la memoria dell'agente (preferenze dell'utente), il vault (conoscenza del progetto), questa macchina (percorsi, strumenti) |
 | Riepilogo per chi non usa il vault | `brain recap --since <tag o data> --audience "<chi>"`: lavoro chiuso, commit e note cambiate; scrivi solo ciò che notano, poi cosa arriva dopo e cosa serve da loro |
+| Ciò che una prova o una sessione ha trovato, da distillare dopo | `brain report add "<titolo>" --text "…" --distil "<lezione> → <destinazione>"`; `brain distil --reports` raccoglie le righe aperte di tutti, `brain report mark` le spunta |
+| Lavoro lasciato a un'altra sessione | `brain hand-off add "<titolo>" --text "<a che punto è, cosa manca>"`; chi lo prende lo chiude con `brain hand-off done "<nome>" --answer "…"` |
+| Qualcosa di pronto ma ancora spento, o un valore solo provvisorio | `brain switch add "<cosa>" [--decides "<chi>"] [--placeholder]` |
+| Qualcosa che deve restare vero | `brain rule add "<regola>" --check "<come si vede>"`; `brain rule list --due` elenca quelle che nessuno controlla da 90 giorni |
 | Lavoro in corso | checkpoint (Stato / Next / Aperto) della tua sezione di sessione nella daily |
 
 ## Hub di progetto
@@ -39,6 +43,7 @@ idea → feature `proposed` + task → In Progress → Completed → feature `av
 
 ## Agenti e sessioni in parallelo
 Ogni agente che scrive il vault usa la CLI con `--agent <nome>` e prima lancia `brain note claim "<nota>"` per le note che gestisce, `brain note release` alla fine. Una nota con claim rifiuta le scritture CLI degli altri agenti (exit 9).
+Una card su cui lavora una sola sessione: `brain task take "<nome>"`; `brain sessions` elenca chi lavora su cosa.
 Una risorsa che può usare una sola sessione alla volta (una macchina di build, un upload, un dispositivo di test): `brain claim <nome> --note "<perché>" [--until done|HH:MM|2h]` prima di usarla, `brain release <nome>` dopo. Ogni sessione vede i claim all'avvio e quando cambiano; exit 9 vuol dire che la tiene un'altra sessione: aspetta, o chiedi.
 
 ## Dove va il tempo

@@ -107,7 +107,7 @@ test('every new command has help', async () => {
   }
   assert.match((await run(m, ['note', 'append', '--help'])).out, /--text-file/);
   assert.match((await run(m, ['task', 'done', '--help'])).out, /--commit/);
-  assert.match((await run(m, ['help'])).out, /note append\|tick\|verify\|claim\|release\|claims/);
+  assert.match((await run(m, ['help'])).out, /note add\|append\|tick\|verify\|claim\|release\|claims/);
 });
 
 test('--text-file: UTF-16 with a BOM is decoded, a UTF-8 BOM dropped, binary refused', async () => {

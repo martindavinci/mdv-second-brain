@@ -76,7 +76,7 @@ function sessionDays(vault, within) {
         const lines = s.body.split('\n');
         const st = lines.map((l) => STATUS.exec(l)).find(Boolean);
         const log = lines.map((l) => LOG.exec(l)).filter((x) => x && !/^(started|avviata|iniziata)$/i.test(x[2].trim())).map((x) => `${x[1]} ${x[2]}`);
-        return { heading: s.heading, status: st ? st[2].trim() : '', log };
+        return { id: s.id, heading: s.heading, status: st ? st[2].trim() : '', log };
       });
       byDate.set(m[1], [...(byDate.get(m[1]) || []), ...sessions]);
     }
@@ -141,7 +141,7 @@ function notesChanged(vault, from, max = 30) {
 
 // With a project: its closed items and open work only; the sessions are left out (dailies are not per project).
 // `since`: { from: Date, label, commits }, from that day to `date` (today), with the commits and changed notes.
-function build(ctx, { period = 'day', date = new Date(), project, since, audience } = {}) {
+function build(ctx, { period = 'day', date = new Date(), project, since, audience, bySession = false } = {}) {
   const [from, to] = since ? [ymd(since.from), ymd(date)] : range(period, date);
   const within = inside(from, to);
   const want = project ? String(project).toLowerCase() : null;
@@ -149,7 +149,28 @@ function build(ctx, { period = 'day', date = new Date(), project, since, audienc
   const r = { period: since ? 'since' : period, from, to, project: project || null, closed, open: openItems(ctx, project), days: want ? [] : sessionDays(ctx.vault, within) };
   if (since) Object.assign(r, { since: since.label, commits: since.commits || null, notes: notesChanged(ctx.vault, parseYmd(from)) });
   if (audience) r.audience = audience;
+  if (bySession) r.sessions = perSession(ctx, r.days, within);
   return r;
+}
+
+// Who did what: each session's states and log, the cards it wrote (known while its state is kept, a month), its reports
+// and hand-offs.
+function perSession(ctx, days, within) {
+  const state = require('./state');
+  const papers = require('./papers');
+  const { sid8 } = require('./daily');
+  const all = new Map();
+  const of = (id) => {
+    if (!all.has(id)) all.set(id, { session: id, days: [], cards: [], reports: [], handoffs: [] });
+    return all.get(id);
+  };
+  for (const d of [...days].reverse()) for (const s of d.sessions) of(s.id).days.push({ date: d.date, ...s });
+  for (const key of state.lastSeen(ctx.vault).keys()) {
+    const cards = Object.entries(state.sessionCardTimes(ctx.vault, key)).filter(([, at]) => within(ymd(new Date(at)))).map(([f]) => path.basename(f, '.md'));
+    if (cards.length) of(sid8(key)).cards.push(...cards);
+  }
+  for (const [type, k] of [['report', 'reports'], ['handoff', 'handoffs']]) for (const p of papers.list(ctx, type)) if (p.session && within(p.date)) of(p.session)[k].push(p.name);
+  return [...all.values()];
 }
 
 // Log lines go first when the text is over budget, then whole sessions from the oldest day.
@@ -162,14 +183,22 @@ function text(r, maxChars = 6000) {
     if (r.closed.length) lines.push(`closed: ${r.closed.length}`, ...r.closed.map((i) => `- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status} ${i.date}`));
     const open = r.open || [];
     if (open.length) lines.push(`open: ${open.length}`, ...open.map((i) => `- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status}${i.blocked ? ', blocked' : ''}`));
-    for (const d of r.days) {
+    for (const s of r.sessions || []) {
+      lines.push(`session ${s.session}`);
+      for (const d of s.days) {
+        lines.push(`- ${d.date} ${d.heading}${d.status ? `: ${d.status}` : ''}`);
+        if (withLog) lines.push(...d.log.map((l) => `  - ${l}`));
+      }
+      for (const [k, label] of [['cards', 'cards'], ['reports', 'reports'], ['handoffs', 'hand-offs']]) if (s[k].length) lines.push(`- ${label}: ${s[k].join(', ')}`);
+    }
+    for (const d of r.sessions ? [] : r.days) {
       lines.push(d.date);
       for (const s of d.sessions) {
         lines.push(`- ${s.heading}${s.status ? `: ${s.status}` : ''}`);
         if (withLog) lines.push(...s.log.map((l) => `  - ${l}`));
       }
     }
-    if (!r.closed.length && !open.length && !r.days.length && !(r.commits || []).length && !(r.notes || []).length) lines.push('nothing recorded');
+    if (!r.closed.length && !open.length && !r.days.length && !(r.sessions || []).length && !(r.commits || []).length && !(r.notes || []).length) lines.push('nothing recorded');
     return lines.join('\n');
   };
   let out = render(true);

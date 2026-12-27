@@ -3,6 +3,7 @@
 // empty folders. Only certain fixes are applied (--fix): a link with exactly one matching note, an empty folder.
 const fs = require('node:fs');
 const path = require('node:path');
+const frontmatter = require('./frontmatter');
 const { DIRS } = require('./vault');
 const tasks = require('./tasks');
 const { noteName, parseYmd } = require('./names');
@@ -168,7 +169,9 @@ function check(ctx, { now = new Date(), days = 14, fix = false, skipOrphans = []
 
   // folders of reports or logs that nothing links to on purpose
   const skipped = (r) => skipOrphans.some((d) => lower(r).startsWith(`${lower(d)}/`));
-  const orphans = inv.live.map((f) => relOf(vault, f)).filter((r) => isOrphanCandidate(r) && !skipped(r) && !incoming.has(lower(path.basename(r, '.md')))).sort();
+  // reports, hand-offs, switches and rules are found through their own lists
+  const listed = (r) => ['report', 'handoff', 'switches', 'rules'].includes(frontmatter.parse(fs.readFileSync(path.join(vault, r), 'utf8')).data.type);
+  const orphans = inv.live.map((f) => relOf(vault, f)).filter((r) => isOrphanCandidate(r) && !skipped(r) && !incoming.has(lower(path.basename(r, '.md'))) && !listed(r)).sort();
 
   const stale = stalled(ctx, { now, days }).map(({ file, ...s }) => s);
 

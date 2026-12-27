@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0 — 2026-12-27
+
+For work split over several sessions.
+
+- **Who works on what**: `brain task take "<name>"` gives a card to this session. The others see it at their start and cannot take it (exit 9) until the session closes it or gives no sign of life for a day. `brain sessions` lists each session with its cards, since when, and its last sign of life; `brain recap --by-session` says who did what.
+- **Hand-offs**: `brain hand-off add` leaves work to another session as a note. The other sessions see it when they start; `hand-off done --answer` closes it with what was done.
+- **Reports**: `brain report add` keeps what a session found, with the lines still to distil. `brain distil --reports` puts the open lines of every report together by destination, says where one is already written and which reports can be closed; `report mark` ticks them.
+- **Questions for others, in number**: each has a short number that `question done` takes; `list --match` and `--older` filter them; `--topic` groups them in the export and `--urgent` puts them first.
+- **Switches**: `brain switch add` records what is ready but still off, who decides, and values that are only placeholders. They come up in the attention queue after 14 days, and `brain check` counts the placeholders before a release.
+- **Rules**: `brain rule add --check` records what must stay true and how to see it. The ones nobody checked for 90 days come up in the attention queue; `rule verify --proof` renews one. The brain never runs what a rule says to check.
+- **Templates of the vault**: `--template <name>` on `task`, `issue`, `report` and `hand-off add`, and the new `note add`.
+- **A short command**: `brain launcher` writes `brain` in a folder of your PATH. It runs the newest installed version, so it does not expire with an update.
+- In Claude Code the session is known even without `--session`: `brain commit` run there by hand takes that session's work (`--all` for everything).
+- The attention feed has two new kinds, `switches` and `rules-due` (docs/feed-format.md).
+
 ## 0.14.1 — 2026-12-27
 
 - **`brain commit` takes the work of its session**, not of all of them: what only another session wrote in the last day stays out and is listed with that session. Files no session claims (a note written in Obsidian) still go in, and so do the files several sessions write, such as the board and the daily, with the first commit. New: `brain commit -m … <note or path>…` takes only those, `--all` takes everything, as before. Without a session nothing changes.

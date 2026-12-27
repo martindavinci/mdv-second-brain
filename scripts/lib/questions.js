@@ -11,15 +11,17 @@ const claims = require('./claims');
 const lock = require('./lock');
 const state = require('./state');
 const { likeness } = require('./lessons');
-const { noteName, ymd } = require('./names');
+const { noteName, ymd, parseYmd } = require('./names');
 
 const WORDS = {
-  en: { note: 'Questions', for: 'Questions for', general: 'General', answer: 'Answer' },
-  it: { note: 'Domande', for: 'Domande per', general: 'Generale', answer: 'Risposta' },
+  en: { note: 'Questions', for: 'Questions for', general: 'General', answer: 'Answer', urgent: 'urgent', other: 'Other' },
+  it: { note: 'Domande', for: 'Domande per', general: 'Generale', answer: 'Risposta', urgent: 'urgente', other: 'Altro' },
 };
 const wordsOf = (lang) => WORDS[lang] || WORDS.en;
 const LINE = /^- \[( |x|X)\] (\d{4}-\d{2}-\d{2}) — (.*)$/;
 const PROJECT = ' · project: ';
+const TOPIC = ' · topic: ';
+const URGENT = ' · urgent';
 const ANSWER = ' · answer: ';
 const STATUS = ' · status: ';
 const STATUSES = ['answered', 'superseded', 'changes-released'];
@@ -51,10 +53,11 @@ function touch(ctx, file, text) {
   if (ctx.sid) state.markCliWrite(ctx.vault, ctx.sid, ctx.now || new Date());
 }
 
-function add(ctx, { to, text, project }) {
+function add(ctx, { to, text, project, topic, urgent = false }) {
   const group = String(to || '').trim();
   // the line's own markers never appear inside the question, so it always reads back whole
-  const q = oneLine(text).replace(/ · (?=(?:project|answer|status): )/g, ' - ');
+  const q = oneLine(text).replace(/ · (?=(?:project|answer|status|topic): |urgent$)/g, ' - ');
+  const about = oneLine(topic).replace(/ · /g, ' - ');
   if (!group || !q) throw new Error('empty-question');
   return lock.withLock(ctx.vault, () => {
     const day = ymd(ctx.now || new Date());
@@ -70,14 +73,14 @@ function add(ctx, { to, text, project }) {
     const twin = open.find((x) => norm(x.text) === norm(q) && (x.project || '').toLowerCase() === (project || '').toLowerCase());
     if (twin) throw Object.assign(new Error('question-open'), { to: group, date: twin.date, text: twin.text });
     const similar = open.map((x) => ({ text: x.text, score: likeness(q, x.text) })).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map((x) => x.text);
-    const line = `- [ ] ${day} — ${q}${project ? `${PROJECT}${project}` : ''}`;
+    const line = lineOf({ open: true, date: day, text: q, urgent, topic: about, project });
     const raw = fs.readFileSync(file, 'utf8');
     const nl = raw.includes('\r\n') ? '\r\n' : '\n';
     const body = raw.replace(/(\r?\n)*$/, '');
     // a blank line after the heading, none between questions
     const sep = /(^|\n)- \[[ xX]\] [^\n]*$/.test(body.replace(/\r/g, '')) ? nl : nl + nl;
     touch(ctx, file, `${body}${sep}${line}${nl}`);
-    return { file, line, to: group, similar };
+    return { file, line, to: group, similar, n: numbered(filesFor(ctx, group)).filter((x) => x.file === file).pop().n };
   });
 }
 
@@ -102,21 +105,42 @@ function parseLine(line) {
     answer = cut(ANSWER);
   }
   project = cut(PROJECT);
-  return { open, date: m[2], text: rest, project, answer, status };
+  const topic = cut(TOPIC);
+  const urgent = rest.endsWith(URGENT);
+  if (urgent) rest = rest.slice(0, -URGENT.length);
+  return { open, date: m[2], text: rest, project, answer, status, ...(topic ? { topic } : {}), ...(urgent ? { urgent } : {}) };
 }
 
-const lineOf = (q) => `- [${q.open ? ' ' : 'x'}] ${q.date} — ${q.text}${q.project ? `${PROJECT}${q.project}` : ''}${q.answer ? `${ANSWER}${q.answer}` : ''}${!q.open && q.status && q.status !== 'answered' ? `${STATUS}${q.status}` : ''}`;
+const lineOf = (q) => `- [${q.open ? ' ' : 'x'}] ${q.date} — ${q.text}${q.urgent ? URGENT : ''}${q.topic ? `${TOPIC}${q.topic}` : ''}${q.project ? `${PROJECT}${q.project}` : ''}${q.answer ? `${ANSWER}${q.answer}` : ''}${!q.open && q.status && q.status !== 'answered' ? `${STATUS}${q.status}` : ''}`;
 
 function parse(file) {
   return fs.readFileSync(file, 'utf8').split('\n').map(parseLine).filter(Boolean);
 }
 
-// The open questions (with `all`, the closed ones too).
-function list(ctx, { to, all = false } = {}) {
+// The questions of a group with their number: the position in the note, closed ones counted, so it never changes ("2.5"
+// is the fifth of the group's second note, if there are two).
+function numbered(files) {
+  return files.flatMap((file, k) => {
+    let n = 0;
+    return fs.readFileSync(file, 'utf8').split('\n').map((l, i) => ({ file, i, q: parseLine(l) })).filter((h) => h.q).map((h) => ({ ...h, n: `${k ? `${k + 1}.` : ''}${++n}` }));
+  });
+}
+
+// The open questions (with `all`, the closed ones too); `match`: only the ones holding the text; `older`: days.
+function list(ctx, { to, all = false, match, older } = {}) {
+  const now = ctx.now || new Date();
+  const age = (q) => Math.floor((now.getTime() - (parseYmd(q.date) || now).getTime()) / 86400000);
+  const seen = new Map();
   const want = to ? String(to).toLowerCase() : null;
   return groupFiles(ctx)
     .filter((g) => !want || String(g.data.to).toLowerCase() === want)
-    .flatMap((g) => parse(g.file).filter((q) => all || q.open).map((q) => ({ to: String(g.data.to), file: g.file, ...q })));
+    .flatMap((g) => {
+      const key = String(g.data.to).toLowerCase();
+      if (seen.has(key)) return [];
+      seen.set(key, true);
+      return numbered(filesFor(ctx, g.data.to)).map(({ file, n, q }) => ({ to: String(g.data.to), file, n, ...q }));
+    })
+    .filter((q) => (all || q.open) && (!match || norm(`${q.text} ${q.topic || ''}`).includes(norm(match))) && (older === undefined || age(q) >= older));
 }
 
 const norm = (s) => plain(String(s)).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -124,6 +148,9 @@ const norm = (s) => plain(String(s)).toLowerCase().replace(/\s+/g, ' ').trim();
 // The one question line containing the text: an open one first, else a closed one (to change its status).
 function findLine(files, query) {
   const q = norm(query);
+  const num = /^#?(\d+(?:\.\d+)?)$/.exec(String(query).trim());
+  const byNumber = num && numbered(files).find((h) => h.n === num[1]);
+  if (byNumber) return byNumber;
   const hits = [];
   for (const file of files) {
     const lines = fs.readFileSync(file, 'utf8').split('\n');
@@ -161,7 +188,8 @@ function done(ctx, { to, query, answer, status }) {
   return lock.withLock(ctx.vault, () => close(ctx, findLine(files, query), { answer, status }));
 }
 
-// The open questions for a group as markdown to send: no vault links, grouped by project.
+// The open questions for a group as markdown to send: no vault links, grouped by project and, where given, by topic;
+// the groups with something urgent come first, and the urgent questions first in them.
 function exportText(ctx, { to }) {
   const open = list(ctx, { to });
   if (!open.length) throw Object.assign(new Error('no-questions'), { to });
@@ -172,7 +200,18 @@ function exportText(ctx, { to }) {
     groups.set(k, [...(groups.get(k) || []), q]);
   }
   const out = [`# ${w.for} ${open[0].to} — ${ymd(ctx.now || new Date())}`, ''];
-  for (const [k, qs] of groups) out.push(`## ${k}`, '', ...qs.flatMap((q, i) => [`${i + 1}. ${plain(q.text)}`, `   ${w.answer}:`]), '');
+  const first = (a, b) => !a.some((q) => q.urgent) - !b.some((q) => q.urgent);
+  const lines = (qs) => [...qs].sort((a, b) => !a.urgent - !b.urgent).flatMap((q, i) => [`${i + 1}. ${q.urgent ? `[${w.urgent}] ` : ''}${plain(q.text)}`, `   ${w.answer}:`]);
+  for (const [k, qs] of [...groups].sort((a, b) => first(a[1], b[1]))) {
+    out.push(`## ${k}`, '');
+    if (!qs.some((q) => q.topic)) {
+      out.push(...lines(qs), '');
+      continue;
+    }
+    const topics = new Map();
+    for (const q of qs) topics.set(q.topic || '', [...(topics.get(q.topic || '') || []), q]);
+    for (const [t, ts] of [...topics].sort((a, b) => !a[0] - !b[0] || first(a[1], b[1]))) out.push(`### ${t || w.other}`, '', ...lines(ts), '');
+  }
   return out.join('\n');
 }
 
@@ -196,6 +235,7 @@ function exportFile(ctx, { to, dir }) {
 // The items of a filled export: "1. <question>" and the text after it (an "Answer:" label dropped) up to the next one.
 // A numbered line at the start of a line is a question, unless it comes after the current question's "Answer:" label
 // and is not one of the questions (an answer written as a list). Each item keeps the "## <project>" it is under.
+const MARK = /^\[(urgent|urgente)\]\s*/i;
 const LABEL = /^[-*]?\s*\**(answer|risposta)\**\s*:\s*/i;
 function readFilled(text, isQuestion = () => false) {
   const items = [];
@@ -204,13 +244,15 @@ function readFilled(text, isQuestion = () => false) {
   for (const raw of String(text).split(/\r?\n/)) {
     const line = raw.trim();
     const item = /^\d+[.)]\s+(.*)$/.exec(raw);
+    if (item) item[1] = item[1].replace(MARK, '');
     const heading = /^#{1,6}\s+(.*)$/.exec(raw);
     if (item && (!cur || !cur.labelled || isQuestion(item[1]))) {
       cur = { text: item[1].trim(), answer: [], section, labelled: false };
       items.push(cur);
     } else if (heading) {
       cur = null;
-      section = heading[1].trim();
+      // a topic (###) is inside its project's section
+      if (!raw.startsWith('###')) section = heading[1].trim();
     } else if (cur && line) {
       if (LABEL.test(line)) cur.labelled = true;
       const t = line.replace(LABEL, '');

@@ -95,6 +95,8 @@ Kinds in version 1:
 | `stale-hub` | info | the project's note no longer matches its repo (new tags or many commits since it was written) |
 | `playbook-suggestion` | info | the repo looks like a family a playbook describes, but its note does not follow it |
 | `stalled` | info | a task or issue in progress untouched for over 14 days |
+| `switches` | info | things ready but still off, or values that are only placeholders, for over 14 days (`brain switch`); one item |
+| `rules-due` | info | rules of the workspace nobody checked for over 90 days (`brain rule`); one item |
 | `vault-unpushed` | info | the brain's own notes have commits not pushed for over three days |
 
 ## Actions

@@ -15,7 +15,7 @@ const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
 
 const usage = require('./lib/usage');
 
-const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed', 'all', 'force', 'off', 'forget']);
+const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed', 'all', 'force', 'off', 'forget', 'undistilled', 'reports', 'by-session', 'urgent', 'placeholder', 'placeholders', 'due']);
 // commands that only read: nothing to put on the session's list of files
 const READS = new Set(['list', 'show', 'get', 'export', 'lint', 'claims']);
 const GIT_MODES = ['per-workspace', 'single', 'none', 'host'];
@@ -182,7 +182,7 @@ function cmdItems(env, kind, sub, args) {
       }
       const r = kind === 'feature'
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
-        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo) });
+        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo), template: str(flags.template) });
       const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (${r.shortened ? 'shortened to fit a file name; ' : ''}title kept: ${r.title})` : '';
       const similar = r.similar && r.similar.length ? `\nsimilar: ${r.similar.map((s) => `"${s.name}" [${s.status}]`).join(', ')} — if it is the same work, keep one: brain ${kind} discard "${r.name}" --reason "double"` : '';
       const warning = routingWarning(env, ws);
@@ -205,7 +205,23 @@ function cmdItems(env, kind, sub, args) {
       if ([].concat(flags.commit === undefined ? [] : flags.commit).some((c) => typeof c !== 'string' || !c)) throw new CliError(2, '--commit needs a sha');
       if (flags.reason === true) throw new CliError(2, '--reason needs a text');
       const r = tasks.moveItem(ctx, itemName(), status, { commits: list(flags.commit), reason: str(flags.reason) });
-      return out(env, r, moveReport(r, status));
+      const held = status === 'in-progress' ? null : require('./lib/taken').drop(ctx.vault, r.file, env.now || new Date());
+      const other = held && held.live && held.session !== ctx.sid ? require('./lib/daily').sid8(held.session) : null;
+      return out(env, { ...r, ...(other ? { takenBy: other } : {}) }, `${moveReport(r, status)}${other ? `\nit was taken by session ${other}: tell the user, that session may still be on it` : ''}`);
+    }
+    case 'take': {
+      if (!ctx.sid) throw new CliError(2, `${kind} take needs --session <id>`);
+      const now = env.now || new Date();
+      const { sid8 } = require('./lib/daily');
+      const file = tasks.findNote(ctx.vault, itemName());
+      if (!file) throw tasks.notFound(ctx.vault, itemName());
+      const note = tasks.readNote(file);
+      if (!tasks.ITEM_KINDS.includes(tasks.kindOf(file, note.data))) throw new Error('not-an-item');
+      const old = require('./lib/taken').take(ctx.vault, file, ctx.sid, { now, force: !!flags.force });
+      const r = note.data.status === 'in-progress' ? { name: path.basename(file, '.md'), file } : tasks.moveItem(ctx, itemName(), 'in-progress');
+      state.markCliWrite(ctx.vault, ctx.sid, now);
+      const said = !old ? '' : old.live ? ` (it was session ${sid8(old.session)}'s: tell that session)` : ` (it was session ${sid8(old.session)}'s, silent since ${old.seen ? hhmmOf(old.seen, now) : 'long ago'})`;
+      return out(env, { name: r.name, file: r.file, session: ctx.sid, ...(old ? { from: old.session } : {}) }, `taken: ${r.name}${said}`);
     }
     case 'stage': {
       const r = tasks.setStage(ctx, itemName(), requireArg(args[1], 'stage'), { proof: str(flags.proof) });
@@ -768,8 +784,119 @@ function cmdCheck(env, args) {
     }
     if (p.suggestions.length) lines.push(`- suggested: ${p.suggestions.map((n) => `[[${n}]]`).join(', ')} (ask the user, then brain project playbook ${p.project} "<playbook>")`);
   }
-  const value = { projects, failed: projects.reduce((n, p) => n + p.results.reduce((m, r) => m + r.failed.length + (r.missing ? 1 : 0), 0), 0) };
+  const reg = require('./lib/registers');
+  const placeholders = reg.list(ctx, 'switches', { project: want ? projectName(want) : undefined, placeholders: true });
+  if (placeholders.length) lines.push(`placeholders still open: ${placeholders.length} — ${placeholders.map((e) => e.text).join('; ')} (before a release: brain switch done <n>, once the real value is in)`);
+  const value = { placeholders, projects, failed: projects.reduce((n, p) => n + p.results.reduce((m, r) => m + r.failed.length + (r.missing ? 1 : 0), 0), 0) };
   return out(env, value, lines.join('\n') || (want ? `no playbooks linked or suggested for ${projectName(want)}` : 'no project links a playbook — a playbook is a note in 10_Notes/ (type: playbook) with check lines that are read on the files of a project (TOOLS.md of the vault has their form); to start: write one, then brain project playbook <project> "<playbook>"'));
+}
+
+// Who works on what: the sessions seen in the last day, with the cards they took or wrote.
+function cmdSessions(env) {
+  const { ctx } = workspaceCtx(env);
+  const now = env.now || new Date();
+  const r = require('./lib/taken').sessions(ctx, { now, all: !!env.flags.all });
+  const card = (c) => `  - ${c.name}${c.project ? ` (${c.project})` : ''} — ${c.taken ? `taken since ${hhmmOf(c.taken, now)}` : `last written ${hhmmOf(c.written, now)}`}`;
+  return out(env, r, r.flatMap((s) => [`session ${s.session}${ctx.sid && state.safeSid(ctx.sid) === s.key ? ' (this one)' : ''} — last sign of life ${hhmmOf(s.seen, now)}`, ...s.cards.map(card)]).join('\n') || 'no sessions in the last day');
+}
+
+// The text of a note: --text or --text-file.
+function textFlags(env) {
+  const file = str(env.flags['text-file']);
+  return file ? readTextFile(path.resolve(env.cwd, file)) : str(env.flags.text) || '';
+}
+
+function cmdReport(env, sub, args) {
+  const papers = require('./lib/papers');
+  const { name: ws, ctx } = workspaceCtx(env);
+  const { flags } = env;
+  noSwallowedFlag(flags);
+  switch (sub) {
+    case 'add': {
+      const r = papers.add(ctx, 'report', { title: requireArg(args.join(' '), 'title'), text: textFlags(env), lines: list(flags.distil), project: cwdProject(env, ws), template: str(flags.template) });
+      return out(env, r, `report added: ${r.name} → ${rel(ctx, r.file)}`);
+    }
+    case 'list': {
+      const all = papers.list(ctx, 'report', { project: str(flags.project), pending: !!flags.undistilled });
+      return out(env, all, all.map((r) => `- ${r.name}${r.project ? ` (${r.project})` : ''} — ${r.date}${r.session ? `, session ${r.session}` : ''}, ${r.distilled ? `distilled ${r.distilled}` : `${r.open.length} to distil`}`).join('\n') || (flags.undistilled ? 'no reports to distil' : 'no reports'));
+    }
+    default: {
+      const r = papers.mark(ctx, requireArg(args[0], 'report name'), args.slice(1).join(' ') || undefined);
+      return out(env, r, r.left ? `ticked: ${r.ticked.join('; ')} — ${r.left} left` : `distilled: ${r.name}`);
+    }
+  }
+}
+
+function cmdHandoff(env, sub, args) {
+  const papers = require('./lib/papers');
+  const { name: ws, ctx } = workspaceCtx(env);
+  const { flags } = env;
+  noSwallowedFlag(flags);
+  switch (sub) {
+    case 'add': {
+      const text = textFlags(env);
+      if (!text && !str(flags.template)) throw new CliError(2, 'missing --text (or --text-file): where the work stands and what is left');
+      const r = papers.add(ctx, 'handoff', { title: requireArg(args.join(' '), 'title'), text, to: str(flags.to), project: cwdProject(env, ws), template: str(flags.template) });
+      return out(env, r, `hand-off added: ${r.name} → ${rel(ctx, r.file)} (the other sessions see it when they start)`);
+    }
+    case 'list': {
+      const all = papers.list(ctx, 'handoff', { project: str(flags.project), pending: !flags.all });
+      return out(env, all, all.map((h) => `- ${h.name}${h.project ? ` (${h.project})` : ''} — ${h.date}${h.session ? `, session ${h.session}` : ''}${h.to ? `, for ${h.to}` : ''}${h.status === 'done' ? ', done' : ''}`).join('\n') || (flags.all ? 'no hand-offs' : 'no hand-offs waiting'));
+    }
+    default: {
+      const r = papers.answer(ctx, requireArg(args.join(' '), 'hand-off name'), requireArg(str(flags.answer), '--answer "<what was done>"'));
+      return out(env, r, `answered: ${r.name}`);
+    }
+  }
+}
+
+// Switches (ready but off, or a placeholder) and rules (what must stay true): lines of two notes in 10_Notes.
+function cmdRegister(env, kind, sub, args) {
+  const reg = require('./lib/registers');
+  const { name: ws, ctx } = workspaceCtx(env);
+  const { flags } = env;
+  noSwallowedFlag(flags);
+  const words = args.join(' ');
+  const one = kind === 'switches' ? 'switch' : 'rule';
+  switch (sub) {
+    case 'add': {
+      const project = cwdProject(env, ws);
+      const fields = kind === 'switches' ? { decides: str(flags.decides), kind: flags.placeholder ? 'placeholder' : undefined, project } : { check: str(flags.check), project };
+      const r = reg.add(ctx, kind, requireArg(words, one), fields);
+      return out(env, r, `${one} #${r.n} added → ${rel(ctx, r.file)}`);
+    }
+    case 'list': {
+      const all = reg.list(ctx, kind, { project: str(flags.project), all: !!flags.all, placeholders: !!flags.placeholders, days: flags.due ? reg.DAYS.rules : undefined });
+      const lines = all.map((e) => reg.text(kind, e));
+      if (flags.due && all.length) lines.push('check each yourself (read a command before running it), then: brain rule verify <n> --proof "<what shows it>", or brain rule done <n> --note "<why>"');
+      return out(env, all, lines.join('\n') || (flags.due ? 'no rules to check again' : kind === 'rules' ? 'no rules' : 'nothing ready but off'));
+    }
+    case 'verify': {
+      const r = reg.verify(ctx, requireArg(words, 'rule number or text'), requireArg(str(flags.proof), '--proof "<what shows it>"'));
+      return out(env, r, `checked: ${r.line}`);
+    }
+    default: {
+      const r = reg.close(ctx, kind, requireArg(words, `${one} number or text`), str(flags.note));
+      return out(env, r, `closed: ${r.line}`);
+    }
+  }
+}
+
+// A short `brain` command in a folder of the PATH.
+function cmdLauncher(env, args) {
+  const launcher = require('./lib/launcher');
+  if (env.cfg.local) throw new CliError(2, 'project mode: the short command is for the global configuration');
+  const home = env.home || require('node:os').homedir();
+  const usual = [path.join(home, '.local', 'bin'), path.join(home, 'bin')];
+  const dir = args[0] ? path.resolve(env.cwd, args[0]) : usual.find((d) => launcher.onPath(d, env.vars));
+  if (!dir) throw new CliError(2, `give a folder of your PATH: brain launcher <folder> (none of ${usual.join(', ')} is on it)`);
+  if (env.flags.remove) {
+    const gone = launcher.remove(dir, { globalFile: env.globalFile });
+    return out(env, { removed: gone }, gone.length ? `removed: ${gone.join(', ')}` : `no short command of this plugin in ${dir}`);
+  }
+  const r = launcher.install(dir, { globalFile: env.globalFile, cli: path.join(__dirname, 'brain.js') });
+  const found = launcher.onPath(dir, env.vars);
+  return out(env, { ...r, onPath: found }, `written: ${r.files.join(', ')}\nbrain <command> now runs the newest installed version, with the session of the agent that calls it${found ? '' : `\n${dir} is not on the PATH: add it, or the command is not found`}`);
 }
 
 // The hooks' errors, grouped. The log is one for every workspace: what names another one's vault is only counted.
@@ -834,6 +961,7 @@ function cmdRecap(env) {
   const recap = require('./lib/recap');
   const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
+  if (flags['by-session'] && str(flags.project)) throw new CliError(2, '--by-session is for the whole workspace: a session is not of one project');
   const period = flags.month ? 'month' : flags.week ? 'week' : 'day';
   let date = new Date();
   if (str(flags.date)) {
@@ -860,7 +988,7 @@ function cmdRecap(env) {
     since = { from, label: raw, commits: repoDir ? recap.commitsSince(repoDir, day ? { from } : { ref: raw }) : null };
     date = env.now || new Date();
   }
-  const r = recap.build(ctx, { period, date, project, since, audience: str(flags.audience) });
+  const r = recap.build(ctx, { period, date, project, since, audience: str(flags.audience), bySession: !!flags['by-session'] });
   const max = Number(str(flags['max-chars']) || 6000);
   return out(env, r, recap.text(r, max > 0 ? max : 6000));
 }
@@ -874,15 +1002,17 @@ function cmdQuestion(env, sub, args) {
   const to = () => requireArg(str(flags.to), '--to <group>');
   switch (sub) {
     case 'add': {
-      const r = questions.add(ctx, { to: to(), text: requireArg(args.join(' '), 'question'), project: cwdProject(env, ws) });
-      return out(env, r, `question for ${r.to} queued → ${rel(ctx, r.file)}${r.similar.length ? `\nsimilar: ${r.similar.map((t) => `"${t}"`).join(', ')}` : ''}`);
+      const r = questions.add(ctx, { to: to(), text: requireArg(args.join(' '), 'question'), project: cwdProject(env, ws), topic: str(flags.topic), urgent: !!flags.urgent });
+      return out(env, r, `question #${r.n} for ${r.to} queued → ${rel(ctx, r.file)}${r.similar.length ? `\nsimilar: ${r.similar.map((t) => `"${t}"`).join(', ')}` : ''}`);
     }
     case 'list': {
       const withClosed = !!flags.all;
-      const all = questions.list(ctx, { to: str(flags.to), all: withClosed });
-      if (!all.length) return out(env, all, withClosed ? 'no questions' : 'no open questions');
+      const older = str(flags.older) === undefined ? undefined : Number(str(flags.older));
+      if (flags.older !== undefined && !(older >= 0)) throw new CliError(2, 'bad --older: a number of days');
+      const all = questions.list(ctx, { to: str(flags.to), all: withClosed, match: str(flags.match), older });
+      if (!all.length) return out(env, all, flags.match || flags.older ? 'no question like that' : withClosed ? 'no questions' : 'no open questions');
       const groups = [...new Set(all.map((q) => q.to))];
-      const show = (q) => `- ${q.date} — ${q.text}${q.project ? ` (${q.project})` : ''}${q.answer ? ` → ${q.answer}` : ''}${!q.open && q.status !== 'answered' ? ` [${q.status}]` : ''}`;
+      const show = (q) => `- #${q.n} ${q.date} — ${q.urgent ? '[urgent] ' : ''}${q.text}${q.topic ? ` [${q.topic}]` : ''}${q.project ? ` (${q.project})` : ''}${q.answer ? ` → ${q.answer}` : ''}${!q.open && q.status !== 'answered' ? ` [${q.status}]` : ''}`;
       return out(env, all, groups.flatMap((g) => {
         const qs = all.filter((q) => q.to === g);
         const open = qs.filter((q) => q.open).length;
@@ -917,7 +1047,7 @@ function cmdQuestion(env, sub, args) {
       return out(env, r, lines.join('\n') || 'no questions in the file');
     }
     case 'done': {
-      const r = questions.done(ctx, { to: to(), query: requireArg(args.join(' '), 'question text'), answer: str(flags.answer), status: str(flags.status) });
+      const r = questions.done(ctx, { to: to(), query: requireArg(args.join(' '), 'question number or text'), answer: str(flags.answer), status: str(flags.status) });
       return out(env, r, `${r.status}: ${r.line}`);
     }
     default:
@@ -1262,6 +1392,10 @@ function cmdNote(env, sub, args) {
   const agent = ctx.agent || claims.MAIN;
   const name = () => requireArg(args[0], 'note name');
   switch (sub) {
+    case 'add': {
+      const r = tasks.addNote(ctx, { title: requireArg(args.join(' '), 'title'), project: cwdProject(env, ctx.ws), template: requireArg(str(flags.template), '--template <name> (a note of the vault template folder)') });
+      return out(env, r, `note added: ${r.name} → ${rel(ctx, r.file)}`);
+    }
     case 'append': {
       const section = requireArg(str(flags.section), '--section <heading>');
       let text = str(flags.text);
@@ -1389,6 +1523,14 @@ function cmdDistil(env, args) {
   const file = str(env.flags['text-file']);
   const home = env.home || require('node:os').homedir();
   noSwallowedFlag(env.flags);
+  if (env.flags.reports) {
+    if (file || args.length) throw new CliError(2, 'brain distil --reports takes no lesson');
+    const r = require('./lib/papers').toDistil(ctx, { project: str(env.flags.project) });
+    const lines = r.groups.flatMap((g) => [`${g.dest || 'no destination'}: ${g.lines.length}`, ...g.lines.map((l) => `- ${l.lesson} (${l.report})${l.there ? ` — already there: ${l.there}` : ''}`)]);
+    if (r.groups.length) lines.push('write each where it belongs, then tick it: brain report mark "<report>" "<line>"');
+    if (r.closable.length) lines.push(`nothing left to distil, can be closed: ${r.closable.join(', ')} — brain report mark "<report>"`);
+    return out(env, r, lines.join('\n') || 'no reports to distil');
+  }
   if (['target', 'path', 'when', 'forget', 'all'].some((k) => k in env.flags)) {
     if (file || args.length) throw new CliError(2, 'a destination and a lesson are two commands: brain distil --target <name> --path <folder> --when "<lessons>", then brain distil "<lesson>"');
     return distilTarget(env, ws, home);
@@ -1522,6 +1664,12 @@ function notWritable(e) {
 }
 
 const ERRORS = {
+  'no-paper': (e) => new CliError(2, `no ${e.kind} named "${e.name}"${e.names.length ? `; waiting: ${e.names.join(', ')}` : ''}`),
+  'card-taken': (e, now) => new CliError(9, `taken by session ${require('./lib/daily').sid8(e.session)} since ${hhmmOf(e.since, now)}, last sign of life ${hhmmOf(e.seen, now)} — pick another card, or ask the user (--force takes it anyway)`),
+  'no-template': (e) => new CliError(2, `no template "${e.name}"${e.dir ? ` in ${e.dir}/` : ' (the template folder set in Obsidian is outside the vault)'}${e.names.length ? `; there: ${e.names.join(', ')}` : ''}`),
+  'entry-open': (e) => new CliError(6, `already there since ${e.date}: #${e.n} ${e.text}`),
+  'no-entry': (e) => new CliError(2, `nothing open matches "${e.query}"${e.open.length ? `; open: ${e.open.join('; ')}` : ''}`),
+  'launcher-taken': (e) => new CliError(2, `not written, another command is there: ${e.files.join(', ')} — give another folder of your PATH`),
   'name-taken': (e) => new CliError(6, `name taken: ${e.file}`),
   'not-found': (e) => new CliError(2, `not found${e.query ? `: "${e.query}"${e.near && e.near.length ? ` — the closest: ${e.near.map((n) => `"${n}"`).join(', ')}` : ''}` : ''}`),
   'question-open': (e) => new CliError(6, `already open since ${e.date} for ${e.to}: ${e.text}`),
@@ -1571,7 +1719,7 @@ const ERRORS = {
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|board|note|question|audit|claim|release|claims|step|timeline|distil|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|board|note|question|report|hand-off|switch|rule|sessions|launcher|audit|claim|release|claims|step|timeline|distil|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1579,14 +1727,15 @@ async function main(argv, io = {}) {
   const cwd = io.cwd || process.cwd();
   const { flags, pos } = parseArgs(argv);
   // Codex has no session substitution in skills: its shell exposes the thread id instead
-  const hostSid = io.env && (io.env.CODEX_THREAD_ID || io.env.CODEX_SESSION_ID);
+  // and Claude Code gives its own to every command it runs
+  const hostSid = io.env && (io.env.CODEX_THREAD_ID || io.env.CODEX_SESSION_ID || io.env.CLAUDE_CODE_SESSION_ID);
   if (!sessionOf(flags).sid && hostSid) flags.session = hostSid;
   const globalFile = config.configPath(io.env);
   const cfgFile = str(flags.config) || locate(cwd, { globalFile }) || globalFile;
   try {
     const cfg = config.loadConfig(cfgFile);
     // home, run (external commands) and now are injected by tests; the real ones otherwise
-    const env = { cfg, cfgFile, flags, cwd, stdout, stderr, fetch: io.fetch || globalThis.fetch, home: io.home, run: io.run, now: io.now, locale: io.locale };
+    const env = { cfg, cfgFile, globalFile, vars: io.env || {}, flags, cwd, stdout, stderr, fetch: io.fetch || globalThis.fetch, home: io.home, run: io.run, now: io.now, locale: io.locale };
     const [cmd, sub, ...rest] = pos;
     env.sub = sub;
     const args = [sub, ...rest].filter((x) => x !== undefined);
@@ -1680,6 +1829,22 @@ async function main(argv, io = {}) {
         break;
       case 'audit':
         cmdAudit(env);
+        break;
+      case 'report':
+        locked(env, () => cmdReport(env, sub, rest));
+        break;
+      case 'hand-off':
+        locked(env, () => cmdHandoff(env, sub, rest));
+        break;
+      case 'switch':
+      case 'rule':
+        locked(env, () => cmdRegister(env, cmd === 'rule' ? 'rules' : 'switches', sub, rest));
+        break;
+      case 'sessions':
+        cmdSessions(env);
+        break;
+      case 'launcher':
+        cmdLauncher(env, args);
         break;
       case 'note':
         locked(env, () => cmdNote(env, sub, rest));

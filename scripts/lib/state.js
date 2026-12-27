@@ -154,6 +154,23 @@ function recordFiles(vault, sid, files, now = new Date(), { upkeep = false } = {
   });
 }
 
+// Session (as in its file names) → ms of the last thing it wrote in .brain/state.
+function lastSeen(vault) {
+  const out = new Map();
+  let names = [];
+  try {
+    names = fs.readdirSync(stateDirOf(vault));
+  } catch {}
+  for (const f of names) {
+    try {
+      const sid = f.split('.')[0];
+      out.set(sid, Math.max(out.get(sid) || 0, fs.statSync(path.join(stateDirOf(vault), f)).mtimeMs));
+    } catch {}
+  }
+  return out;
+}
+const sessionCardTimes = (vault, sid) => readFiles(vault, sid).cards;
+
 // Every session with files here: { sid, files, live }; live = it wrote its state in the last day.
 function fileOwners(vault, now = new Date()) {
   let names = [];
@@ -161,15 +178,9 @@ function fileOwners(vault, now = new Date()) {
     names = fs.readdirSync(stateDirOf(vault));
   } catch {}
   const sids = new Set(names.filter((n) => /\.files\.(json|log)$/.test(n)).map((n) => n.replace(/\.files\.(json|log)$/, '')));
+  const seen = lastSeen(vault);
   return [...sids].map((sid) => {
-    const seen = Math.max(...names.filter((f) => f.startsWith(`${sid}.`)).map((f) => {
-      try {
-        return fs.statSync(path.join(stateDirOf(vault), f)).mtimeMs;
-      } catch {
-        return 0;
-      }
-    }));
-    return { sid, files: sessionFiles(vault, sid), live: now.getTime() - seen < LIVE_MS };
+    return { sid, files: sessionFiles(vault, sid), live: now.getTime() - (seen.get(sid) || 0) < LIVE_MS };
   });
 }
 
@@ -340,7 +351,8 @@ function prune(vault, stateDir, now = new Date(), days = 30) {
 }
 
 module.exports = {
-  safeSid, relKey, sessionFiles, sessionCards, recordFiles, noteFile, fileOwners, keepFiles,
+  LIVE_MS, safeSid, relKey, lastSeen, sessionCardTimes,
+  sessionFiles, sessionCards, recordFiles, noteFile, fileOwners, keepFiles,
   prune, othersActive, readFacts, writeFacts, FACTS_MAX,
   PENDING_TTL_MS, stateDirOf, markCliWrite, cliLastWrite, load, save, fresh, update, markDirty, markFlushed, shouldBlock,
   readIndex, writeIndex, bindSession, detachSession, addWorkspace, writePending, consumePending, activeWorkspace,

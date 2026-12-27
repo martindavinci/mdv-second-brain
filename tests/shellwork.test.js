@@ -52,7 +52,7 @@ test('files a command changed in a repo it names ask for a checkpoint, once', ()
   assert.equal(m.call('stop', 4), '');
 });
 
-test('a checkpoint made after the change is enough; a later change asks again', () => {
+test('a checkpoint made after the change is enough; a later change asks again once it is not recent', () => {
   const m = setup();
   m.says(use(2, 'PowerShell', { command: 'Set-Location app; .\\gen.ps1' }));
   put(join(m.code, 'app', 'a.js'), 2, 'new\n');
@@ -61,7 +61,8 @@ test('a checkpoint made after the change is enough; a later change asks again', 
   m.call('prompt', 5);
   m.says(use(2, 'Bash', { command: 'cd app' }), use(6, 'Bash', { command: 'cd app && sed -i s/a/b/ a.js' }));
   put(join(m.code, 'app', 'a.js'), 6, 'newer\n');
-  assert.match(m.call('stop', 7), /Changed by commands: app\/a\.js\./);
+  assert.equal(m.call('stop', 7), '');
+  assert.match(m.call('stop', 24), /Changed by commands: app\/a\.js\./);
 });
 
 test('no command this turn, a repo no command names, or no transcript: nothing', () => {

@@ -43,13 +43,13 @@ function check(vault, note, agent = MAIN, now = new Date()) {
   if (live(c, now) && other(c, agent)) throw claimedError(c);
 }
 
-function claim(vault, note, agent = MAIN, { minutes = DEFAULT_MINUTES, now = new Date() } = {}) {
+function claim(vault, note, agent = MAIN, { minutes = DEFAULT_MINUTES, now = new Date(), session } = {}) {
   return lock.withLock(vault, () => {
     const data = read(vault);
     const key = keyOf(vault, note);
     if (live(data[key], now) && other(data[key], agent)) throw claimedError(data[key]);
     for (const [k, c] of Object.entries(data)) if (!live(c, now)) delete data[k];
-    data[key] = { file: relOf(vault, note), agent: agent || MAIN, until: new Date(now.getTime() + minutes * 60000).toISOString() };
+    data[key] = { file: relOf(vault, note), agent: agent || MAIN, until: new Date(now.getTime() + minutes * 60000).toISOString(), ...(session ? { session } : {}) };
     write(vault, data);
     return data[key];
   });

@@ -76,13 +76,13 @@ test('context lines: one line for the notes, one per oversize Status section', (
   ], 'en');
   assert.deepEqual(lines, [
     'oversize: 2 notes (a, MEMORY) — each has or gets at the next index/commit a "Distil <note>" card (none when the user discarded it); distil = rewrite the current truth shorter, move history to a linked note',
-    'oversize: 10_Notes/Tasks/X.md (700/600) — its Status section: rewrite it shorter',
+    'oversize: 10_Notes/Tasks/X.md (700/600) — its Status section: rewrite it shorter with `note status "X" "<text>"`',
   ]);
   assert.match(distil.contextLines([{ file: 'a.md', chars: 2, budget: 1 }], 'it')[0], /1 note \(a\) — each has or gets at the next index\/commit a "Distilla <note>" card/);
   const many = Array.from({ length: 7 }, (_, i) => ({ file: `n${i}.md`, chars: 2, budget: 1 }));
   assert.match(distil.contextLines(many, 'en')[0], /^oversize: 7 notes \(n0, n1, n2, n3, n4, \+2\) — /);
   // an old oversize.json has no kind: a card's Status section is still told apart
-  assert.deepEqual(distil.contextLines([{ file: '20_Projects/p/Tasks/T.md', chars: 9, budget: 6 }], 'en'), ['oversize: 20_Projects/p/Tasks/T.md (9/6) — its Status section: rewrite it shorter']);
+  assert.deepEqual(distil.contextLines([{ file: '20_Projects/p/Tasks/T.md', chars: 9, budget: 6 }], 'en'), ['oversize: 20_Projects/p/Tasks/T.md (9/6) — its Status section: rewrite it shorter with `note status "T" "<text>"`']);
 });
 
 test('brain index adds the cards and says so; context names them in one line', async () => {

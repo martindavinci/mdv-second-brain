@@ -72,6 +72,13 @@ function share(want, have) {
   return n >= 2 ? n / want.size : 0;
 }
 
+// How much two titles say the same, from either side (a short title inside a long one counts); 0 below the threshold.
+function likeness(a, b) {
+  const [x, y] = [words(a), words(b)];
+  const s = Math.max(share(x, y), share(y, x));
+  return s >= MIN_SHARE ? s : 0;
+}
+
 function vaultNotes(dir, top, out = []) {
   let entries = [];
   try {
@@ -198,4 +205,4 @@ function text(lesson, dup, dest, { asked = [], held = [], now = new Date() } = {
   return lines.join('\n');
 }
 
-module.exports = { claudeProjectDir, targetFiles, isPluginCopy, others, destinations, duplicates, text, repoOf, vaultNotes };
+module.exports = { likeness, claudeProjectDir, targetFiles, isPluginCopy, others, destinations, duplicates, text, repoOf, vaultNotes };

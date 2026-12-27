@@ -319,10 +319,13 @@ function outgoingItems(ctx, brain = () => null) {
 function collectLocal(ctx, cfg, ws, opts = {}) {
   const now = opts.now || new Date();
   const brain = opts.brain || brainCommand({ cli: opts.cli, cfgFile: opts.cfgFile, ws });
-  const repos = require('./repos').discover(cfg, ws, ctx.vault).filter((r) => !r.reason);
+  const all = require('./repos').discover(cfg, ws, ctx.vault);
+  const repos = all.filter((r) => !r.reason);
   const out = [];
   if (git.available()) {
     for (const r of repos) out.push(...repoItems(r, now));
+    // a worktree is no project, but it has a branch and files of its own
+    for (const r of all.filter((x) => x.reason === 'worktree')) out.push(...repoItems(r, now));
     out.push(...vaultItems(cfg, ws, ctx.vault, now));
   }
   out.push(...hubItems(ctx.vault, repos, brain));

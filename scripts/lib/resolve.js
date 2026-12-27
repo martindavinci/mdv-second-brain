@@ -50,9 +50,54 @@ function hasNote(dir) {
   return entries.some((e) => (e.isDirectory() ? hasNote(path.join(dir, e.name)) : e.name.endsWith('.md')));
 }
 
+const real = (p) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+// The main folder of the repo whose git worktree `dir` is, from its `.git` file (no git call); null for anything
+// else: a repo, a submodule, a worktree of a bare repo.
+function mainOfWorktree(dir) {
+  try {
+    const file = path.join(dir, '.git');
+    if (!fs.statSync(file).isFile()) return null;
+    const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(file, 'utf8'));
+    if (!m) return null;
+    const gitdir = path.resolve(dir, m[1]);
+    if (path.basename(path.dirname(gitdir)) !== 'worktrees') return null;
+    const common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim());
+    return path.basename(common) === '.git' ? path.dirname(common) : null;
+  } catch {
+    return null;
+  }
+}
+
+// The same, only when that main folder is in the workspace too, in the form the workspace's own path has (git writes
+// the canonical one: 8.3 names expanded, links resolved).
+function worktreeMain(cfg, name, dir) {
+  const main = mainOfWorktree(dir);
+  if (!main) return null;
+  for (const base of ((cfg.workspaces || {})[name] || {}).paths || []) {
+    const rel = path.relative(real(base), real(main));
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return path.join(base, rel);
+  }
+  return null;
+}
+
+// The worktree holding `absPath`, looked for up to the mapped folder → its main folder.
+function mainFor(cfg, name, absPath, mappedDir) {
+  for (let d = path.resolve(absPath); isInside(d, mappedDir) && normalize(d) !== normalize(mappedDir); d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return worktreeMain(cfg, name, d);
+  }
+  return null;
+}
+
 // The cwd's project: its first folder under the mapped one, when that folder is a project — a hub or a project folder
 // with notes in the vault, a repo, or a folder of repos. Any other folder (a `src/` or `trunk/` of a workspace that is
-// one repo) is the workspace root.
+// one repo) is the workspace root. In a git worktree it is the main repo's, unless the worktree's folder has a hub.
 function projectFor(cfg, name, absPath) {
   const seg = projectCandidate(cfg, name, absPath);
   if (!seg) return null;
@@ -60,7 +105,10 @@ function projectFor(cfg, name, absPath) {
   const dir = path.join(r.mappedDir, seg);
   const vault = vaultPathFor(cfg, name);
   const { findHub } = require('./projects');
-  if (findHub(vault, seg) || hasNote(path.join(vault, '20_Projects', seg))) return seg;
+  if (findHub(vault, seg)) return seg;
+  const main = mainFor(cfg, name, absPath, r.mappedDir);
+  if (main && normalize(main) !== normalize(absPath)) return projectFor(cfg, name, main);
+  if (hasNote(path.join(vault, '20_Projects', seg))) return seg;
   if (isRepo(dir) || subdirs(dir).some(isRepo)) return seg;
   return null;
 }
@@ -94,4 +142,4 @@ function relatedCandidates(mappedDir, project) {
   return names.filter((n) => n !== project && (suffixed(n, project) || suffixed(project, n))).sort();
 }
 
-module.exports = { resolveWorkspace, projectFor, projectCandidate, relatedCandidates, isVault };
+module.exports = { resolveWorkspace, projectFor, projectCandidate, relatedCandidates, isVault, worktreeMain };

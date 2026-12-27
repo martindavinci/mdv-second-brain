@@ -9,7 +9,7 @@ const git = require('./git');
 const markers = require('./markers');
 const projects = require('./projects');
 const { isInside } = require('./paths');
-const { resolveWorkspace, isVault } = require('./resolve');
+const { resolveWorkspace, isVault, worktreeMain } = require('./resolve');
 const { projectName, unwrapLink } = require('./names');
 
 const recordFile = (vault) => path.join(vault, '.brain', 'repos.json');
@@ -34,9 +34,11 @@ function exclusion(cfg, ws, dir, vaultDir) {
   if (r.status === 'ignored') return 'ignore';
   // never name the other workspace
   if (r.status === 'mapped' && r.name !== ws) return r.via === 'vault' ? 'vault' : 'other workspace';
-  // an Obsidian vault kept in a repo is notes, not a project, unless the user gave it a hub
-  if (isVault(dir) && !projects.findHub(vaultDir, projectName(path.basename(dir)))) return 'vault';
-  return null;
+  // an Obsidian vault kept in a repo is notes and a git worktree is another copy of its repo: neither is a project,
+  // unless the user gave it a hub
+  if (projects.findHub(vaultDir, projectName(path.basename(dir)))) return null;
+  if (isVault(dir)) return 'vault';
+  return worktreeMain(cfg, ws, dir) ? 'worktree' : null;
 }
 
 function discover(cfg, ws, vaultDir) {

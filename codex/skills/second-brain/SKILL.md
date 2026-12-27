@@ -36,7 +36,7 @@ Triggers: task completed, bug fixed, decision taken, the user says a part is don
    - post mortem → a new `brain postmortem add "<title>"` (never append to an older post mortem), every section filled, lessons also into the feature;
    - cross-project finding → one line in `MEMORY.md` or a loose note in `10_Notes/`;
    - stable decision → one line `- YYYY-MM-DD — <choice> → [[note]]` in `DECISIONS.md`, details in the note.
-3. `brain commit -m "<summary>"`: it commits the whole vault, what other sessions wrote so far too. Never push.
+3. `brain commit -m "<summary>"`: your files and the ones no session claims; what other live sessions wrote is left out and listed (theirs to commit; `--all` only when the user asks). Never push.
 4. At the end of a task run `brain attention`: open questions go in the reply's last lines.
 Cards never point to features: make each one `task sync` reports a task.
 

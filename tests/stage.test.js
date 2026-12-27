@@ -49,5 +49,5 @@ test('the session context shows the stage of what is in progress', async () => {
   await m.brain('task', 'add', 'Shop', '--status', 'in-progress');
   await m.brain('task', 'stage', 'Shop', 'built');
   const out = run('session-start', { session_id: 's1', cwd: m.code }, { cli: '/x/brain.js', cfgFile: m.cfgFile, home: join(m.t, 'home') }).stdout;
-  assert.match(JSON.parse(out).hookSpecificOutput.additionalContext, /- Shop \[built\] — New, not started\./);
+  assert.match(JSON.parse(out).hookSpecificOutput.additionalContext, /- Shop \[built\] — Started on \d{4}-\d{2}-\d{2}\./);
 });

@@ -91,11 +91,31 @@ function excludeInParent(parentTop, dir) {
 // Never staged, whatever the vault's .gitignore says.
 const NEVER = [':(exclude,glob)**/*.local.md', ':(exclude,glob)**/.brain/**'];
 
-function commitPath(repo, pathspec, message, { identity } = {}) {
+// Every changed path under pathspec, deleted ones too, relative to the repo (a rename is its two paths).
+function changedPaths(repo, pathspec) {
+  const out = runRaw(repo, ['-c', 'status.renames=false', 'status', '--porcelain', '-z', '--untracked-files=all', '--', literal(pathspec), ...NEVER]);
+  return out.split('\0').filter(Boolean).map((l) => l.slice(3));
+}
+
+// Windows refuses a longer command line.
+const MAX_ARGS = 24000;
+
+// `only`: just these paths; `without`: everything under pathspec but these. All relative to the repo.
+function commitPath(repo, pathspec, message, { identity, only, without = [] } = {}) {
   if (!available()) return { committed: false, reason: 'git-unavailable' };
-  const spec = ['--', literal(pathspec), ...NEVER];
+  if (only && !only.length) return { committed: false, reason: 'no-changes' };
+  // `only` comes from changedPaths, already without the private files: next to a literal path in an untracked folder
+  // the glob exclusions would make git skip it
+  const spec = ['--', ...(only ? only.map(literal) : [literal(pathspec), ...without.map((f) => `:(exclude,literal)${f}`), ...NEVER])];
+  if (spec.join(' ').length > MAX_ARGS) throw new Error('too-many-paths');
   try {
-    run(repo, ['add', '-A', ...spec]);
+    if (only) {
+      // a path already gone from the index (a note moved with git) would stop `add`
+      const there = only.filter((f) => fs.existsSync(path.join(repo, f)));
+      const gone = only.filter((f) => !there.includes(f));
+      if (there.length) run(repo, ['add', '-A', '--', ...there.map(literal)]);
+      if (gone.length) run(repo, ['rm', '-q', '--cached', '--ignore-unmatch', '--', ...gone.map(literal)]);
+    } else run(repo, ['add', '-A', ...spec]);
   } catch (e) {
     // nothing on disk or in the index under that literal path
     if (/did not match any files/.test(String(e.stderr || ''))) return { committed: false, reason: 'no-changes' };
@@ -205,4 +225,4 @@ function detectIdentity(dir, { vaultDir, home = require('node:os').homedir() } =
   return name && email ? { name, email, source: 'global' } : null;
 }
 
-module.exports = { run, runRaw, trust, available, toplevel, init, excludeInParent, commitPath, trackedPrivate, moveFile, detectIdentity, localIdentity, identityArgs, literal };
+module.exports = { run, runRaw, trust, available, toplevel, init, excludeInParent, changedPaths, commitPath, trackedPrivate, moveFile, detectIdentity, localIdentity, identityArgs, literal };

@@ -38,7 +38,7 @@ function resolve(ctx, name) {
     if (all.length > 1) throw fail('ambiguous-note', { files: all.map((f) => path.relative(ctx.vault, f).replace(/\\/g, '/')) });
     file = all[0] || null;
   }
-  if (!file) throw fail('not-found');
+  if (!file) throw tasks.notFound(ctx.vault, name);
   const rel = path.relative(ctx.vault, file).replace(/\\/g, '/');
   const raw = fs.readFileSync(file, 'utf8');
   const isBoard = frontmatter.parse(raw).data['kanban-plugin'] !== undefined;

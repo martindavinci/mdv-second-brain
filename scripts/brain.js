@@ -15,6 +15,8 @@ const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
 const usage = require('./lib/usage');
 
 const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed', 'all', 'force', 'off', 'forget']);
+// commands that only read: nothing to put on the session's list of files
+const READS = new Set(['list', 'show', 'get', 'export', 'lint', 'claims']);
 const GIT_MODES = ['per-workspace', 'single', 'none', 'host'];
 
 function parseArgs(argv) {
@@ -60,6 +62,22 @@ function sessionOf(flags) {
   return s.includes('${') ? { literal: true } : { sid: s };
 }
 
+// The language of the system, for the setup that asks nothing.
+function systemLanguage(env) {
+  const m = /^[a-z]{2,3}(?![a-z])/i.exec(env.locale || Intl.DateTimeFormat().resolvedOptions().locale || '');
+  return m ? m[0].toLowerCase() : 'en';
+}
+
+// Known before anything is written: a setup that stops half way leaves the folder mapped to a brain that answers nothing.
+function initLanguage(env, name) {
+  const { flags, cfg } = env;
+  if (str(flags.language) || vault.languageFor(cfg, name)) return str(flags.language);
+  if (!flags.quick) throw languageError(name);
+  return systemLanguage(env);
+}
+
+const languageNote = (env, name, language) => (language && !str(env.flags.language) ? ` (language: ${language}, the system's; another one: brain workspace add ${name} --language <code>)` : '');
+
 function languageError(name) {
   return new CliError(4, `language-required: run: brain init ${name} --language <code>`);
 }
@@ -94,7 +112,7 @@ function workspaceCtx(env) {
   const v = config.vaultPathFor(cfg, name);
   return {
     name,
-    ctx: { ws: name, vault: v, boardFile: path.join(v, config.boardPathFor(cfg, name)), lang: vault.languageFor(cfg, name) || 'en', sid: sessionOf(flags).sid, budgets: cfg.budgets, agent: str(flags.agent), publicCards: !!cfg.workspaces[name].publicBoard && !cfg.workspaces[name].publicBoard.off },
+    ctx: { ws: name, ...(env.now ? { now: env.now } : {}), vault: v, boardFile: path.join(v, config.boardPathFor(cfg, name)), lang: vault.languageFor(cfg, name) || 'en', sid: sessionOf(flags).sid, budgets: cfg.budgets, agent: str(flags.agent), publicCards: !!cfg.workspaces[name].publicBoard && !cfg.workspaces[name].publicBoard.off },
   };
 }
 
@@ -131,7 +149,7 @@ function routingWarning(env, ws) {
 
 // What a move did: the lane, a card moved alone, the checkbox ticked (or why none was) in the linked note section.
 function moveReport(r, status) {
-  const lines = [`${r.name} → ${status}${r.unproven ? ` (stage ${r.unproven}: nothing says it was tried; brain task stage "${r.name}" tested --proof "<proof>")` : ''}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
+  const lines = [`${r.already ? `${r.name}: already ${status}${r.since ? ` (${r.since})` : ''}` : `${r.name} → ${status}`}${r.unproven ? ` (stage ${r.unproven}: nothing says it was tried; brain task stage "${r.name}" tested --proof "<proof>")` : ''}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
   if (r.ticked) lines.push(`ticked in ${r.ticked.note}#${r.ticked.heading}: ${r.ticked.line}`);
   if (r.todoOpen) {
     const t = r.todoOpen;
@@ -160,9 +178,10 @@ function cmdItems(env, kind, sub, args) {
       const r = kind === 'feature'
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
         : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo) });
-      const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (title kept: ${r.title})` : '';
+      const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (${r.shortened ? 'shortened to fit a file name; ' : ''}title kept: ${r.title})` : '';
+      const similar = r.similar && r.similar.length ? `\nsimilar: ${r.similar.map((s) => `"${s.name}" [${s.status}]`).join(', ')} — if it is the same work, keep one: brain ${kind} discard "${r.name}" --reason "double"` : '';
       const warning = routingWarning(env, ws);
-      return out(env, { name: r.name, title: r.title, file: r.file, ...(warning ? { warning } : {}) }, `${kind} added: ${r.name} → ${rel(ctx, r.file)}${kept}${warning ? `\n${warning}` : ''}`);
+      return out(env, { name: r.name, title: r.title, file: r.file, ...(similar ? { similar: r.similar } : {}), ...(warning ? { warning } : {}) }, `${kind} added: ${r.name} → ${rel(ctx, r.file)}${kept}${similar}${warning ? `\n${warning}` : ''}`);
     }
     case 'list': {
       if (kind === 'feature') throw new CliError(2, 'use: brain search <text> --type feature');
@@ -278,17 +297,18 @@ function cmdInitHere(env, dir, args) {
   const cfg = fs.existsSync(file) ? config.loadConfig(file) : { ...config.defaults(), local: true };
   const name = args[0] || Object.keys(cfg.workspaces)[0] || defaultName(dir);
   config.assertWorkspaceName(name);
+  const language = initLanguage({ ...env, cfg }, name);
   if (!cfg.workspaces[name]) {
     if (Object.keys(cfg.workspaces).length) throw new CliError(2, `project mode: this folder already has a brain (${Object.keys(cfg.workspaces)[0]})`);
     cfg.workspaces[name] = { git: gitSettings(flags, dir, path.join(dir, LOCAL_VAULT)) };
   }
   const ws = cfg.workspaces[name];
-  if (str(flags.language) && (!ws.language || ws.language === 'auto')) ws.language = str(flags.language);
+  if (language && (!ws.language || ws.language === 'auto')) ws.language = language;
   config.saveConfig(cfg, file);
   const here = { ...env, cfg: config.loadConfig(file), cfgFile: file };
-  const v = ensure(here, name, str(flags.language), true);
+  const v = ensure(here, name, language, true);
   bind(here, name, false);
-  return out(env, { workspace: name, vault: v.vault, project: true }, `brain active (project mode): ${name} → ${v.vault}`);
+  return out(env, { workspace: name, vault: v.vault, project: true }, `brain active (project mode): ${name} → ${v.vault}${language && !str(flags.language) ? ` (language: ${language}, the system's)` : ''}`);
 }
 
 function cmdInit(env, args) {
@@ -311,6 +331,7 @@ function cmdInit(env, args) {
   let name = args[0] || (r.status === 'mapped' ? r.name : defaultName(dir));
   if (!args[0] && r.status !== 'mapped') for (let n = 2; cfg.workspaces[name]; n++) name = `${defaultName(dir)}-${n}`;
   config.assertWorkspaceName(name);
+  const language = initLanguage(env, name);
   let ws = cfg.workspaces[name];
   if (!ws) {
     const vaultDir = str(flags.vault) ? path.resolve(env.cwd, str(flags.vault)) : null;
@@ -321,11 +342,11 @@ function cmdInit(env, args) {
   } else if (!(ws.paths || []).some((p) => isInside(dir, p)) && !isInside(dir, config.vaultPathFor(cfg, name))) {
     ws.paths = [...(ws.paths || []), dir];
   }
-  if (str(flags.language) && (!ws.language || ws.language === 'auto')) ws.language = str(flags.language);
+  if (language && (!ws.language || ws.language === 'auto')) ws.language = language;
   config.saveConfig(cfg, env.cfgFile);
-  const v = ensure(env, name, str(flags.language), true);
+  const v = ensure(env, name, language, true);
   bind(env, name, false);
-  return out(env, { workspace: name, vault: v.vault }, `brain active: ${name} → ${v.vault}`);
+  return out(env, { workspace: name, vault: v.vault }, `brain active: ${name} → ${v.vault}${languageNote(env, name, language)}`);
 }
 
 function cmdAttach(env, args) {
@@ -380,6 +401,31 @@ function cmdWorkspace(env, sub, args) {
       if (!cfg.ignore.includes(p)) cfg.ignore.push(p);
       save();
       return out(env, { ignored: p }, `ignored ${p}`);
+    }
+    case 'notices': {
+      const name = requireArg(args[0], 'workspace');
+      if (!cfg.workspaces[name]) throw new CliError(2, `unknown workspace: ${name}`);
+      const skip = list(flags['skip-orphans']);
+      const repos = str(flags.repos);
+      if (flags['skip-orphans'] === true || flags.repos === true || (repos && !['on', 'off'].includes(repos))) throw new CliError(2, 'usage: brain workspace notices <name> [--skip-orphans <folder>|none] [--repos on|off]');
+      const next = noticesOf(cfg, name);
+      if (skip.length) {
+        const v = config.vaultPathFor(cfg, name);
+        next.skipOrphans = skip.length === 1 && skip[0].toLowerCase() === 'none' ? [] : skip.map((d) => {
+          const abs = path.resolve(v, d);
+          const inVault = path.relative(v, abs).replace(/\\/g, '/');
+          if (!inVault || inVault.startsWith('..') || path.isAbsolute(inVault) || !fs.existsSync(abs)) throw new CliError(2, `no folder ${d} in the vault`);
+          return inVault;
+        });
+      }
+      if (repos) next.repos = repos === 'on';
+      if (skip.length || repos) {
+        const own = { ...(next.skipOrphans.length ? { skipOrphans: next.skipOrphans } : {}), ...(next.repos ? {} : { repos: false }) };
+        if (Object.keys(own).length) cfg.workspaces[name].notices = own;
+        else delete cfg.workspaces[name].notices;
+        save();
+      }
+      return out(env, { workspace: name, ...next }, `${name}: folders left out of the orphans: ${next.skipOrphans.join(', ') || 'none'}; line about repos without a hub: ${next.repos ? 'on' : 'off'}`);
     }
     // where the attention feed is written (a folder the user made: the plugin never creates it) and how often the
     // network part runs; with no option, what is set now
@@ -714,7 +760,7 @@ function cmdCheck(env, args) {
     if (p.suggestions.length) lines.push(`- suggested: ${p.suggestions.map((n) => `[[${n}]]`).join(', ')} (ask the user, then brain project playbook ${p.project} "<playbook>")`);
   }
   const value = { projects, failed: projects.reduce((n, p) => n + p.results.reduce((m, r) => m + r.failed.length + (r.missing ? 1 : 0), 0), 0) };
-  return out(env, value, lines.join('\n') || (want ? `no playbooks linked or suggested for ${projectName(want)}` : 'no project links a playbook'));
+  return out(env, value, lines.join('\n') || (want ? `no playbooks linked or suggested for ${projectName(want)}` : 'no project links a playbook — a playbook is a note in 10_Notes/ (type: playbook) with check lines that are read on the files of a project (TOOLS.md of the vault has their form); to start: write one, then brain project playbook <project> "<playbook>"'));
 }
 
 // The hooks' errors, grouped. The log is one for every workspace: what names another one's vault is only counted.
@@ -741,7 +787,7 @@ function cmdHealth(env) {
   const { ctx } = workspaceCtx(env);
   const fix = !!env.flags.fix;
   const days = Number(str(env.flags.days) || 14);
-  const r = require('./lib/health').check(ctx, { fix, days: days > 0 ? days : 14 });
+  const r = require('./lib/health').check(ctx, { fix, days: days > 0 ? days : 14, skipOrphans: noticesOf(env.cfg, ctx.ws).skipOrphans });
   r.staleHubs = staleHubs(env, ctx);
   const report = playbookReport(env, ctx);
   r.playbooks = report.flatMap((p) => p.results.filter((x) => x.missing || x.failed.length).map((x) => ({ project: p.project, playbook: x.playbook, missing: !!x.missing, failed: x.failed.map((y) => y.id) })));
@@ -820,7 +866,7 @@ function cmdQuestion(env, sub, args) {
   switch (sub) {
     case 'add': {
       const r = questions.add(ctx, { to: to(), text: requireArg(args.join(' '), 'question'), project: cwdProject(env, ws) });
-      return out(env, r, `question for ${r.to} queued → ${rel(ctx, r.file)}`);
+      return out(env, r, `question for ${r.to} queued → ${rel(ctx, r.file)}${r.similar.length ? `\nsimilar: ${r.similar.map((t) => `"${t}"`).join(', ')}` : ''}`);
     }
     case 'list': {
       const withClosed = !!flags.all;
@@ -985,12 +1031,52 @@ function commitIdentity(cfg, name, repo) {
   return { name: id.name, email: id.email };
 }
 
-function cmdCommit(env) {
+// The changed files a commit takes and the ones it leaves out: with names or paths, only those; with a session, not
+// what only other live sessions wrote; else everything. Paths are relative to the repo, `left` to the vault.
+function commitScope(env, ctx, repo, args) {
+  const prefix = repo.pathspec === '.' ? '' : `${repo.pathspec}/`;
+  const inVault = (f) => f.slice(prefix.length);
+  const key = (f) => inVault(f).normalize('NFC');
+  const changed = git.changedPaths(repo.repo, repo.pathspec);
+  const owners = state.fileOwners(ctx.vault, env.now || new Date());
+  const ownersOf = (f) => owners.filter((o) => key(f) in o.files);
+  const sid8 = require('./lib/daily').sid8;
+  const mine = (o) => ctx.sid && o.sid === String(ctx.sid).replace(/[^A-Za-z0-9_-]/g, '_');
+  const left = (files) => files.map((f) => ({ file: inVault(f), sessions: ownersOf(f).filter((o) => !mine(o)).map((o) => sid8(o.sid)) }));
+  if (args.length) {
+    const named = args.map((a) => {
+      const p = [path.resolve(ctx.vault, a), path.resolve(env.cwd, a)].map((x) => path.relative(ctx.vault, x).replace(/\\/g, '/').normalize('NFC')).filter((x) => x && !x.startsWith('..') && !path.isAbsolute(x));
+      const hit = p.find((x) => fs.existsSync(path.join(ctx.vault, x)) || changed.some((f) => key(f) === x || key(f).startsWith(`${x}/`)));
+      if (hit) return hit;
+      const note = tasks.findNote(ctx.vault, a);
+      if (!note) throw tasks.notFound(ctx.vault, a);
+      return rel(ctx, note).normalize('NFC');
+    });
+    const only = changed.filter((f) => named.some((n) => key(f) === n || key(f).startsWith(`${n}/`)));
+    const rest = changed.filter((f) => !only.includes(f));
+    return { take: only, only, left: left(rest) };
+  }
+  const without = env.flags.all || !ctx.sid ? [] : changed.filter((f) => {
+    const own = ownersOf(f);
+    return own.some((o) => o.live) && !own.some(mine);
+  });
+  return { take: changed.filter((f) => !without.includes(f)), without, left: left(without) };
+}
+
+function leftOutReport(left, max = 10) {
+  if (!left.length) return [];
+  const show = (l) => `- ${l.file}${l.sessions.length ? ` — session ${l.sessions.join(', ')}` : ''}`;
+  return [`left out (not in this commit): ${left.length}`, ...left.slice(0, max).map(show), ...(left.length > max ? [`+${left.length - max} more`] : []), 'their session commits them; brain commit --all takes everything'];
+}
+
+function cmdCommit(env, args) {
   const secrets = require('./lib/secrets');
   const msg = requireArg(str(env.flags.m) || str(env.flags.message), '-m <message>');
   const { name, ctx } = workspaceCtx(env);
   // what the index did that needs a word (distil cards) is said before the commit result
+  const before = ctx.sid ? state.snapshot(ctx.vault) : null;
   const idx = runIndex(env, ctx);
+  if (before) state.recordFiles(ctx.vault, ctx.sid, state.changedSince(before, ctx.vault), env.now || new Date(), { upkeep: true });
   const said = distilReport(idx.distil).replace(/^; /, '').split('; ').filter(Boolean);
   // the page others read is behind the board: said here, at the end of a piece of work
   const behind = require('./lib/publicboard').reminder(env.cfg, name, ctx);
@@ -1001,11 +1087,17 @@ function cmdCommit(env) {
   if (!git.available()) return out(env, { committed: false, reason: 'git-unavailable' }, 'git unavailable');
   const tracked = git.trackedPrivate(repo.repo, repo.pathspec);
   if (tracked.length) throw new CliError(5, tracked.map((f) => `private file tracked by git: ${f} — run: git rm --cached "${f}"`).join('\n'));
-  const hits = secrets.scanChanged(repo.repo, repo.pathspec);
+  const scope = commitScope(env, ctx, repo, args);
+  const unsure = [];
+  const hits = secrets.scanChanged(repo.repo, repo.pathspec, { only: new Set(scope.take), unsure });
   if (hits.length) throw new CliError(5, hits.map((h) => `secrets found: ${h.file}:${h.line} (${h.kind}) — move to secrets.local.md`).join('\n'));
   vault.applyGitConfig(env.cfg, name, repo.repo);
-  const r = git.commitPath(repo.repo, repo.pathspec, msg.startsWith('brain:') ? msg : `brain: ${msg}`, { identity: commitIdentity(env.cfg, name, repo.repo) });
-  return out(env, r, r.committed ? 'committed' : r.reason === 'no-changes' ? 'nothing to commit' : 'git unavailable');
+  const r = git.commitPath(repo.repo, repo.pathspec, msg.startsWith('brain:') ? msg : `brain: ${msg}`, { identity: commitIdentity(env.cfg, name, repo.repo), only: scope.only, without: scope.without });
+  state.keepFiles(ctx.vault, new Set(scope.left.map((l) => l.file.normalize('NFC'))));
+  const lines = [r.committed ? 'committed' : r.reason === 'no-changes' ? 'nothing to commit' : 'git unavailable'];
+  if (unsure.length) lines.push(...unsure.slice(0, 10).map((h) => `may hold a secret: ${h.file}:${h.line}`), 'look at them: a secret goes to secrets.local.md (brain secret set), and the user must know it is in the history of the vault');
+  lines.push(...leftOutReport(scope.left));
+  return out(env, { ...r, ...(scope.left.length ? { leftOut: scope.left } : {}), ...(unsure.length ? { doubts: unsure } : {}) }, lines.join('\n'));
 }
 
 function cmdContext(env) {
@@ -1039,7 +1131,8 @@ function cmdCheckpoint(env) {
   if (Object.values(fields).some(Boolean)) {
     const s = state.load(ctx.vault, sid);
     Object.assign(value, daily.checkpoint(ctx.vault, ctx.lang, sid, fields, env.now || new Date(), { startedAt: s && s.startedAt }));
-    state.markCliWrite(ctx.vault, sid);
+    state.markCliWrite(ctx.vault, sid, env.now || new Date());
+    state.recordFiles(ctx.vault, sid, [value.file], env.now || new Date());
     lines.push('checkpoint saved');
   }
   if (facts !== undefined) {
@@ -1179,7 +1272,7 @@ function cmdNote(env, sub, args) {
       const file = notes.resolve(ctx, name());
       const minutes = Number(str(flags.minutes) || claims.DEFAULT_MINUTES);
       if (!(minutes > 0 && minutes <= 10080)) throw new CliError(2, 'bad --minutes: from 1 to 10080 (a week)');
-      const c = claims.claim(ctx.vault, file, agent, { minutes, now });
+      const c = claims.claim(ctx.vault, file, agent, { minutes, now, session: ctx.sid && require('./lib/daily').sid8(ctx.sid) });
       return out(env, c, `claimed ${c.file} for ${c.agent} until ${hhmmOf(c.until, now)}`);
     }
     case 'release': {
@@ -1348,15 +1441,25 @@ function distilTarget(env, ws, home) {
   return out(env, t, `destination saved${all ? ' for every workspace' : ''}: ${t.name} → ${t.path}`);
 }
 
-// Mutating commands run under the vault lock (another session may be writing the same files).
-function locked(env, fn) {
+// Mutating commands run under the vault lock (another session may be writing the same files). What they write goes on
+// the session's list of files, which `commit` reads (`track`: false for the ones that only read, or do it themselves).
+function locked(env, fn, { track = !READS.has(env.sub) } = {}) {
   let v = null;
+  let sid;
   try {
-    v = workspaceCtx(env).ctx.vault;
+    ({ vault: v, sid } = workspaceCtx(env).ctx);
   } catch {
     return fn();
   }
-  return require('./lib/lock').withLock(v, fn);
+  return require('./lib/lock').withLock(v, () => {
+    if (!sid || !track) return fn();
+    const before = state.snapshot(v);
+    try {
+      return fn();
+    } finally {
+      state.recordFiles(v, sid, state.changedSince(before, v), env.now || new Date());
+    }
+  });
 }
 
 // Any note by name (task, issue, feature, hub, loose note), one section at a time.
@@ -1376,6 +1479,12 @@ function cmdSearch(env, args) {
   return out(env, hits, hits.length ? hits.map((h) => `- ${h.name} (${h.path})${h.heading ? ` § ${h.heading}` : ''} — ${h.snippet}`).join('\n') : 'no results');
 }
 
+// `workspaces.<name>.notices`: what the reports leave out. { skipOrphans: ['<vault folder>'], repos: false }
+function noticesOf(cfg, name) {
+  const n = (cfg.workspaces[name] || {}).notices || {};
+  return { skipOrphans: Array.isArray(n.skipOrphans) ? n.skipOrphans.filter((d) => typeof d === 'string') : [], repos: n.repos !== false };
+}
+
 function cmdStatus(env) {
   const { name, ctx } = workspaceCtx(env);
   const items = tasks.listItems(ctx, {});
@@ -1386,7 +1495,7 @@ function cmdStatus(env) {
   const lines = [`workspace ${name} → ${ctx.vault} (${ctx.lang}, git ${s.git})`, `ToDo ${s.todo} · In Progress ${s.inProgress} · Completed ${s.completed} · open bugs ${bugs} · open ideas ${openIdeas}`];
   if (!env.cfg.local) {
     s.repos = require('./lib/repos').quickCheck(env.cfg, name, ctx.vault);
-    if (s.repos.withoutHub || s.repos.orphans) lines.push(`repos: ${s.repos.withoutHub} without hub · ${s.repos.orphans} hubs without their repo folder → brain bootstrap --dry-run`);
+    if (noticesOf(env.cfg, name).repos && (s.repos.withoutHub || s.repos.orphans)) lines.push(`repos: ${s.repos.withoutHub} without hub · ${s.repos.orphans} hubs without their repo folder → brain bootstrap --dry-run`);
   }
   s.missingPlugins = require('./lib/plugins').missing(ctx.vault);
   if (s.missingPlugins.length) lines.push(`plugins: missing ${s.missingPlugins.join(', ')} → brain plugins`);
@@ -1401,7 +1510,9 @@ function notWritable(e) {
 
 const ERRORS = {
   'name-taken': (e) => new CliError(6, `name taken: ${e.file}`),
-  'not-found': () => new CliError(2, 'not found'),
+  'not-found': (e) => new CliError(2, `not found${e.query ? `: "${e.query}"${e.near && e.near.length ? ` — the closest: ${e.near.map((n) => `"${n}"`).join(', ')}` : ''}` : ''}`),
+  'question-open': (e) => new CliError(6, `already open since ${e.date} for ${e.to}: ${e.text}`),
+  'too-many-paths': () => new CliError(2, 'too many files to leave out or to name in one commit: use --all, or commit a folder at a time'),
   'not-an-item': () => new CliError(2, 'not a task or issue, and no card on a board'),
   claimed: (e, now) => new CliError(9, `claimed by ${e.by} until ${hhmmOf(e.until, now)}: ${e.file} — wait, or ask the agent that holds it to release it`),
   protected: () => new CliError(2, 'refused: generated files, boards, Home.md and the archive are not edited by note commands'),
@@ -1463,8 +1574,9 @@ async function main(argv, io = {}) {
   try {
     const cfg = config.loadConfig(cfgFile);
     // home, run (external commands) and now are injected by tests; the real ones otherwise
-    const env = { cfg, cfgFile, flags, cwd, stdout, stderr, fetch: io.fetch || globalThis.fetch, home: io.home, run: io.run, now: io.now };
+    const env = { cfg, cfgFile, flags, cwd, stdout, stderr, fetch: io.fetch || globalThis.fetch, home: io.home, run: io.run, now: io.now, locale: io.locale };
     const [cmd, sub, ...rest] = pos;
+    env.sub = sub;
     const args = [sub, ...rest].filter((x) => x !== undefined);
     // help runs nothing: `brain help`, `brain <cmd> [<sub>] --help|-h`
     if (cmd === 'help' || flags.help) {
@@ -1525,7 +1637,7 @@ async function main(argv, io = {}) {
         cmdRecap(env);
         break;
       case 'health':
-        locked(env, () => cmdHealth(env));
+        locked(env, () => cmdHealth(env), { track: !!flags.fix });
         break;
       case 'check':
         cmdCheck(env, args);
@@ -1546,7 +1658,7 @@ async function main(argv, io = {}) {
         locked(env, () => cmdIndex(env));
         break;
       case 'commit':
-        locked(env, () => cmdCommit(env));
+        locked(env, () => cmdCommit(env, args), { track: false });
         break;
       case 'checkpoint':
         cmdCheckpoint(env);

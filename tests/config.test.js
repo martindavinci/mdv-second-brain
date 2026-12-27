@@ -11,7 +11,7 @@ const tmp = fs.mkdtempSync(join(os.tmpdir(), 'sb-config-'));
 test('missing config returns defaults', () => {
   const cfg = config.loadConfig(join(tmp, 'nope', 'config.json'));
   assert.equal(cfg.version, 1);
-  assert.equal(cfg.stopThresholdMinutes, 0);
+  assert.equal(cfg.stopThresholdMinutes, 20);
   assert.equal(cfg.archiveAfterDays, 14);
   assert.equal(cfg.dailyInboxDays, 7);
   assert.equal(cfg.git.mode, 'per-workspace');

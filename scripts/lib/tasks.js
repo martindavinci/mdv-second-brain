@@ -9,7 +9,7 @@ const git = require('./git');
 const state = require('./state');
 const claims = require('./claims');
 const notes = require('./notes');
-const { noteName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd } = require('./names');
+const { noteName, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd } = require('./names');
 
 const KINDS = { task: 'Tasks', issue: 'Issues', feature: 'Features' };
 const ITEM_KINDS = ['task', 'issue'];
@@ -54,16 +54,44 @@ function scanNotes(vault) {
   return map;
 }
 
-// A name or a title → the note's file: as typed, then as a file name, then as 0.9 named it (slashes dropped).
-function lookup(idx, name) {
+// The file names a name or a title may have: as typed, as a file name, as 0.10 cut it, as 0.9 named it (slashes dropped).
+function nameKeys(name) {
   const keys = [String(name)];
-  for (const f of [noteName, legacyNoteName]) {
+  for (const f of [noteName, hardCutName, legacyNoteName]) {
     try {
       keys.push(f(name));
     } catch {}
   }
-  for (const k of keys) if (idx.has(lower(k))) return idx.get(lower(k));
+  return [...new Set(keys)];
+}
+
+const sameTitle = (a, b) => lower(titleText(a)) === lower(titleText(b));
+
+// A name or a title → the note's file. A title too long for a file name is matched by the `title:` of the notes that
+// share its cut name ("X", "X 2"…): two titles that differ after the cut are two notes.
+function lookup(idx, name) {
+  if (idx.has(lower(name))) return idx.get(lower(name));
+  for (const k of nameKeys(name)) {
+    if (!isShortened(name)) {
+      if (idx.has(lower(k))) return idx.get(lower(k));
+      continue;
+    }
+    for (let n = 1, key = k; idx.has(lower(key)); n++, key = `${k} ${n}`) {
+      const file = idx.get(lower(key));
+      const { title } = frontmatter.parse(fs.readFileSync(file, 'utf8')).data;
+      if (title && sameTitle(title, name)) return file;
+    }
+  }
   return null;
+}
+
+// The file name of a new note: its title's, with a number when another title was cut to the same one.
+function freeName(idx, title) {
+  const name = noteName(title);
+  if (!isShortened(title)) return name;
+  let free = name;
+  for (let n = 2; idx.has(lower(free)); n++) free = `${name} ${n}`;
+  return free;
 }
 
 function findNote(vault, name) {
@@ -92,13 +120,11 @@ function findNotes(vault, name) {
     }
   };
   walk(vault, true);
-  const keys = [String(name)];
-  for (const f of [noteName, legacyNoteName]) {
-    try {
-      keys.push(f(name));
-    } catch {}
+  if (isShortened(name) && !all.has(lower(name))) {
+    const file = findNote(vault, name);
+    return file ? [file] : [];
   }
-  for (const k of keys) if (all.has(lower(k))) return all.get(lower(k));
+  for (const k of nameKeys(name)) if (all.has(lower(k))) return all.get(lower(k));
   return [];
 }
 
@@ -186,6 +212,34 @@ const backText = (ctx, name, title) => (ctx.publicCards ? cardText(ctx, name, ti
 // A card that changed lane: its date follows when the public board is on.
 const movedText = (ctx, text) => (ctx.publicCards ? board.setDate(text, today(ctx)) : text);
 
+// The state a card is born with, and what it says once it moves, until someone writes a real one.
+const STATE_WORDS = {
+  en: { 'in-progress': 'Started on', completed: 'Completed on', discarded: 'Discarded on' },
+  it: { 'in-progress': 'Iniziato il', completed: 'Completato il', discarded: 'Scartato il' },
+};
+const MOVED = new RegExp(`^(?:${Object.values(STATE_WORDS).flatMap(Object.values).join('|')}) \\d{4}-\\d{2}-\\d{2}\\.$`);
+const STATE_LINE = /^(## (?:Status|Stato)[ \t]*\r?\n(?:[ \t]*\r?\n)*)([^\r\n]+)(?=\r?\n|$)/m;
+
+let stockStates = null;
+function stockState(lang, kind) {
+  return STATE_LINE.exec(templates.load(lang, `${kind}.md`))[2];
+}
+function isStock(text) {
+  if (!stockStates) stockStates = new Set(Object.keys(STATE_WORDS).flatMap((l) => ITEM_KINDS.map((k) => stockState(l, k))));
+  return stockStates.has(text) || MOVED.test(text);
+}
+
+// The text with the state for `status` in place of a stock one that is the whole section; a written state is kept.
+function restate(ctx, text, kind, status) {
+  const m = STATE_LINE.exec(text);
+  if (!m || !isStock(m[2].trim())) return text;
+  const after = text.slice(m.index + m[0].length);
+  if (!/^\s*(#|$)/.test(after)) return text;
+  const words = STATE_WORDS[ctx.lang] || STATE_WORDS.en;
+  const said = words[status] ? `${words[status]} ${today(ctx)}.` : stockState(ctx.lang, kind);
+  return text.slice(0, m.index) + m[1] + said + after;
+}
+
 function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
   const day = today(ctx);
@@ -200,7 +254,8 @@ function createNote(ctx, kind, { name, title = name, project, feature, status, l
   if (project) data.project = `[[${projectName(project)}]]`;
   if (todo) data.todo = todo;
   Object.assign(data, { created: day, updated: day });
-  const body = templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
+  let body = templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
+  if (status && status !== 'todo') body = restate(ctx, body, kind, status);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // 'wx': never replace a note that already exists
   fs.writeFileSync(file, frontmatter.stringify(data, body), { flag: 'wx' });
@@ -235,6 +290,7 @@ function applyStatus(ctx, note, status) {
   let changed = false;
   if (note.data.status !== status) {
     note.data.status = status;
+    if (note.raw !== undefined) note.raw = restate(ctx, note.raw, note.data.type === 'issue' ? 'issue' : 'task', status);
     changed = true;
   }
   const done = status === 'completed' || status === 'discarded';
@@ -301,7 +357,7 @@ function syncFromBoard(ctx) {
         } else {
           let clean;
           try {
-            clean = noteName(name);
+            clean = title && isShortened(title) ? freeName(idx, title) : noteName(name);
           } catch {
             continue;
           }
@@ -355,11 +411,12 @@ function afterWrite(ctx) {
 
 // Where a new task, issue or feature would go, without writing: its file name, title and file.
 function planItem(ctx, kind, { title, project }) {
-  const name = noteName(title);
+  const idx = scanNotes(ctx.vault);
   const text = titleText(title);
-  const existing = findNote(ctx.vault, title);
-  if (existing) throw nameTaken(name, existing);
-  return { name, title: text, file: path.join(itemDir(ctx.vault, kind, project), `${name}.md`) };
+  const existing = lookup(idx, title);
+  if (existing) throw nameTaken(noteName(title), existing);
+  const name = freeName(idx, title);
+  return { name, title: text, shortened: isShortened(title), file: path.join(itemDir(ctx.vault, kind, project), `${name}.md`) };
 }
 
 // "<Note>[#<Heading>]" → the link a card keeps to the note section it comes from (heading default TODO).
@@ -375,24 +432,33 @@ function addItem(ctx, kind, { title, project, feature, status = 'todo', todo }) 
   if (!ITEM_KINDS.includes(kind)) throw new Error('bad-kind');
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
   syncFromBoard(ctx);
-  const { name, title: text } = planItem(ctx, kind, { title, project });
+  const { name, title: text, shortened } = planItem(ctx, kind, { title, project });
+  const similar = similarItems(ctx, text);
   const link = todo ? todoLink(ctx, todo) : undefined;
   const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link });
   const list = openBoards(ctx);
   board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardText(ctx, name, text) });
   saveBoards(list);
   afterWrite(ctx);
-  return { name, file, title: text };
+  return { name, file, title: text, shortened, similar };
+}
+
+// The cards whose title says much the same (at most three, the closest first): the new one may be a double.
+function similarItems(ctx, title) {
+  const { likeness } = require('./lessons');
+  return listItems(ctx)
+    .map((i) => ({ name: i.name, status: i.status, project: i.project, score: likeness(title, i.name) }))
+    .filter((i) => i.score > 0)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    .slice(0, 3)
+    .map(({ score, ...i }) => i);
 }
 
 function addFeature(ctx, { title, project, lifecycle = 'proposed' }) {
-  const name = noteName(title);
-  const text = titleText(title);
-  const existing = findNote(ctx.vault, title);
-  if (existing) throw nameTaken(name, existing);
+  const { name, title: text, shortened } = planItem(ctx, 'feature', { title, project });
   const file = createNote(ctx, 'feature', { name, title: text, project, lifecycle });
   afterWrite(ctx);
-  return { name, file, title: text };
+  return { name, file, title: text, shortened };
 }
 
 function addProjectHub(ctx, raw, { summary } = {}) {
@@ -423,9 +489,15 @@ function addPostmortem(ctx, { title, project }) {
   return { name, file };
 }
 
+// "not found" with the notes whose name is closest to what was asked.
+function notFound(vault, name) {
+  const { nearest } = require('./names');
+  return Object.assign(new Error('not-found'), { query: String(name), near: nearest(name, [...scanNotes(vault).values()].map(nameOf)) });
+}
+
 function requireItem(ctx, name) {
   const file = findNote(ctx.vault, name);
-  if (!file) throw new Error('not-found');
+  if (!file) throw notFound(ctx.vault, name);
   const note = readNote(file);
   if (!ITEM_KINDS.includes(kindOf(file, note.data))) throw new Error('not-an-item');
   return { file, note };
@@ -510,7 +582,7 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   const shas = checkShas(commits);
   syncFromBoard(ctx);
   const found = findNote(ctx.vault, name);
-  if (!found) throw new Error('not-found');
+  if (!found) throw notFound(ctx.vault, name);
   claims.check(ctx.vault, found, ctx.agent, ctx.now || new Date());
   const note = readNote(found);
   const kind = kindOf(found, note.data);
@@ -527,6 +599,7 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   lines[0] = board.cardLine({ checked: status === 'completed', text });
   board.appendCardLines(board.ensureStatusLane(boardEntry(ctx, list, projectOfNote(file, note.data)).B, status), lines);
   saveBoards(list);
+  const already = note.data.status === status ? { already: true, ...(note.data.completed_at ? { since: note.data.completed_at } : {}) } : {};
   let changed = applyStatus(ctx, note, status);
   if (shas.length) {
     const own = Array.isArray(note.data.commits) ? note.data.commits.map(String) : note.data.commits ? [String(note.data.commits)] : [];
@@ -547,7 +620,7 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   const todo = status === 'completed' ? tickTodo(ctx, note, canon) : {};
   afterWrite(ctx);
   const stage = status === 'completed' ? unproven(note) : null;
-  return { name: canon, file, ...(stage ? { unproven: stage } : {}), ...todo };
+  return { name: canon, file, ...already, ...(stage ? { unproven: stage } : {}), ...todo };
 }
 
 // How far the work of a card is proven: written, built, tested, live. From tested on it needs a proof, kept in the Log.
@@ -678,7 +751,7 @@ function showNote(ctx, file, { section, maxChars = 4000 } = {}) {
 
 function showItem(ctx, name, opts = {}) {
   const file = findNote(ctx.vault, name);
-  if (!file) throw new Error('not-found');
+  if (!file) throw notFound(ctx.vault, name);
   return showNote(ctx, file, opts);
 }
 
@@ -717,7 +790,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 }
 
 module.exports = {
-  KINDS, ITEM_KINDS, planItem, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, todoLink, itemFiles, readNote, writeNote,
+  KINDS, ITEM_KINDS, planItem, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

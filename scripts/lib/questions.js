@@ -10,6 +10,7 @@ const notes = require('./notes');
 const claims = require('./claims');
 const lock = require('./lock');
 const state = require('./state');
+const { likeness } = require('./lessons');
 const { noteName, ymd } = require('./names');
 
 const WORDS = {
@@ -65,6 +66,10 @@ function add(ctx, { to, text, project }) {
       fs.writeFileSync(file, frontmatter.stringify({ type: 'questions', to: group, created: day, updated: day }, `# ${wordsOf(ctx.lang).note} — ${group}\n\n`), { flag: 'wx' });
     }
     claims.check(ctx.vault, file, ctx.agent, ctx.now || new Date());
+    const open = filesFor(ctx, group).flatMap(parse).filter((x) => x.open);
+    const twin = open.find((x) => norm(x.text) === norm(q) && (x.project || '').toLowerCase() === (project || '').toLowerCase());
+    if (twin) throw Object.assign(new Error('question-open'), { to: group, date: twin.date, text: twin.text });
+    const similar = open.map((x) => ({ text: x.text, score: likeness(q, x.text) })).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map((x) => x.text);
     const line = `- [ ] ${day} — ${q}${project ? `${PROJECT}${project}` : ''}`;
     const raw = fs.readFileSync(file, 'utf8');
     const nl = raw.includes('\r\n') ? '\r\n' : '\n';
@@ -72,7 +77,7 @@ function add(ctx, { to, text, project }) {
     // a blank line after the heading, none between questions
     const sep = /(^|\n)- \[[ xX]\] [^\n]*$/.test(body.replace(/\r/g, '')) ? nl : nl + nl;
     touch(ctx, file, `${body}${sep}${line}${nl}`);
-    return { file, line, to: group };
+    return { file, line, to: group, similar };
   });
 }
 

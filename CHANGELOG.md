@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.14.1 — 2026-12-27
+
+- **`brain commit` takes the work of its session**, not of all of them: what only another session wrote in the last day stays out and is listed with that session. Files no session claims (a note written in Obsidian) still go in, and so do the files several sessions write, such as the board and the daily, with the first commit. New: `brain commit -m … <note or path>…` takes only those, `--all` takes everything, as before. Without a session nothing changes.
+- **More secrets stop a commit**: tokens of chat bots, a password written with no `=` or `:` ("pw …", "password …"), and "user / password" pairs. A long mixed string soon after a word such as token, key or login does not stop it: the commit names the line, without quoting it.
+- **A finished card no longer says "New, not started."**: the stock state follows the lane (`Started on`, `Completed on`, `Discarded on` and the date), also for a card dragged in Obsidian or born with `--status in-progress`. A state someone wrote is never touched.
+- **Long titles** are cut after a whole word and never inside a parenthesis, and `add` says so. Two titles alike up to the cut are two notes (the second gets " 2"), each found by its own title; notes made before are still found.
+- **Doubles**: `question add` refuses a question already open for the same group and project (exit 6); `question add`, `task add` and `issue add` name up to three that say much the same.
+- **A git worktree is its main repo's project**: cards made in it go there, and `bootstrap` and `status` no longer count it as a repo without a hub. One you gave a hub keeps it. The attention queue still looks at its branch and files.
+- **`brain init` without a language** changes nothing instead of leaving the folder mapped to a brain that answers nothing; with `--quick` it takes the system's language and says which.
+- **The Stop reminder** names the cards the session worked on instead of "the active note", tells the agent not to write its reply again, and waits 20 minutes after the last write to the vault (`stopThresholdMinutes`, until now 0). A session that wrote nothing there is still reminded at once.
+- **Messages that help**: `not found` names the closest notes; `done` on a closed card says since when; `check` without playbooks says what they are and how to start; `note status` is named in the help of `task move` and wherever a state is too long, also right after a file tool left it so.
+- **Less noise**: `brain workspace notices <name>` keeps folders of reports out of the orphans (`--skip-orphans`) and turns off the line about repos without a hub (`--repos off`); an oversize note one session has claimed (`note claim`) is no longer offered to the others.
+
 ## 0.14.0 — 2026-12-25
 
 - **A brain that is off says so**: a session opened in a folder no workspace is mapped to that holds a known vault (a parent folder of repos with the vault among them), or in a repo next to that vault, gets one line with the `brain workspace map` command. At most once a week, never in an ignored folder, for a drive or volume root, the home or its `Documents`; when the vaults are several they are not named.

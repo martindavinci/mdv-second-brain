@@ -74,7 +74,7 @@ function ensureSessionSection(vault, lang, sid, date, { startedAt } = {}) {
     if (!text.endsWith('\n')) text += '\n';
     text += `\n${heading}\n${markers.open(marker)}\n${rest.join('\n')}\n${markers.close(marker)}\n`;
     fs.writeFileSync(file, text);
-    return { file, marker, continuedFrom: previous ? previous.name : null };
+    return { file, marker, continuedFrom: previous ? previous.name : null, created: true };
   });
 }
 

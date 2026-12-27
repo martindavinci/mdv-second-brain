@@ -85,7 +85,7 @@ A folder full of repos? `/brain bootstrap` gives each git repo directly under th
   "root": "~/Documents/SecondBrain",
   "git": { "mode": "per-workspace" },
   "defaults": { "language": "auto" },
-  "stopThresholdMinutes": 0,
+  "stopThresholdMinutes": 20,
   "budgets": { "hub": 4000, "note": 8000, "state": 600, "log": 6000, "memory": 8000, "decisions": 8000, "checkpoint": 600 },
   "archiveAfterDays": 14,
   "dailyInboxDays": 7,
@@ -97,6 +97,7 @@ A folder full of repos? `/brain bootstrap` gives each git repo directly under th
       "language": "<language code>",
       "board": "00_Inbox/Plan.md",
       "attention": { "outputs": [{ "type": "feed", "dir": "<folder a reader app watches>" }], "remoteTtlHours": 6 },
+      "notices": { "skipOrphans": ["<vault folder of reports>"], "repos": false },
       "publicBoard": { "title": "<page title>", "skipTags": ["internal"], "lintWords": ["<word that never goes out>"] },
       "git": {
         "mode": "per-workspace",
@@ -110,6 +111,8 @@ A folder full of repos? `/brain bootstrap` gives each git repo directly under th
 }
 ```
 
+- `stopThresholdMinutes`: at the end of a turn the reminder to update the checkpoint waits this long after the session's last write to the vault; a session that never wrote there is reminded at once.
+- `notices`: what `health` and `status` leave out (`brain workspace notices <name> --skip-orphans <folder> --repos on|off`).
 - `git.mode`: `per-workspace` (one repo per vault), `single` (the root is one repo), `none`, `host` (commit into the repo that contains the vault).
 - `git.identity`: the commit identity of that workspace, found at activation — the folder's repo, a `.gitconfig` in the folder or above it, the repos inside it, or the author of the latest commit there; the global identity is never stored. It is passed to each commit (`git -c`), so shared repos never collect identities; in `host` mode a repo with its own identity keeps it.
 - `git.config`: local git settings written into the vault's own repo (`per-workspace` only), so commits you make there by hand match. Global git config is never changed.
@@ -211,7 +214,7 @@ After each turn the Stop hook starts `brain attention --refresh` in the backgrou
 | `brain idea add` · `list` · `promote <id> --to "<Name>"` · `discard <id>` | ideas |
 | `brain context` · `brain show "<Name>" [--section <heading>] [--max-chars]` · `brain search "<text>"` | bounded reads |
 | `brain project list` · `split <p>` · `merge <p>` | give a project its own board and indexes, or fold it back |
-| `brain bootstrap [--dry-run]` | a hub for every git repo under the workspace's folders, `## Repo` refreshed on each run; renames, relation candidates, broken sibling references and decision-shaped commits ("switch to", "replace X with Y", "in favour of"…) reported; a decision is written to `DECISIONS.md` only once you confirm it |
+| `brain bootstrap [--dry-run]` | a hub for every git repo under the workspace's folders, `## Repo` refreshed on each run; git worktrees left out (they are their main repo's project); renames, relation candidates, broken sibling references and decision-shaped commits ("switch to", "replace X with Y", "in favour of"…) reported; a decision is written to `DECISIONS.md` only once you confirm it |
 | `brain plugins [<id>…] [--dry-run]` | install and enable Obsidian community plugins in the vault: Dataview, Kanban and Homepage (opens `Home.md`) by default, or the ids given; each from the release its repo's `manifest.json` names, as Obsidian does. Installed plugins and your `community-plugins.json` entries and `data.json` settings are kept |
 | `brain health [--fix] [--days <n>]` | check the vault: broken `[[links]]` (with the note they most likely mean), orphan notes, items in progress untouched for over 14 days, task, issue, feature and hub notes without frontmatter, duplicate note names, empty folders, hubs the repo has outgrown (a new tag or over 20 commits since the hub's own text last changed), failing playbook checks, repos that match a playbook they do not follow, broken check lines, the hooks' errors of the last 14 days (grouped; the ones that name another workspace are only counted); `--fix` repoints only links with exactly one certain match (same name but for case, accents, separators or characters a note name cannot hold, keeping the text they showed) and removes empty folders |
 | `brain recap [--week\|--month] [--date YYYY-MM-DD] [--project <p>] [--max-chars]` | what happened in a day (default), week (Monday to Sunday) or month: tasks and issues closed in it, archived ones too, the work still open (in progress, then blocked) and each session's state and log from the dailies; `--project` keeps one project and leaves the sessions out; `--since <YYYY-MM-DD\|tag\|sha>` covers from then to today and adds the project repo's commits (merges left out) and the vault notes changed; `--audience "<who>"` adds a line on how to write it for them |
@@ -224,7 +227,8 @@ After each turn the Stop hook starts `brain attention --refresh` in the backgrou
 | `brain checkpoint --status … --next … --open … --log …` | update this session's section of the daily (safe with parallel sessions; any one field is enough); `--ask "<question>"` queues a question for the user in the attention queue. `--facts "<text>"` or `--facts-file <path>` keeps what this session must still know after a compaction (at most 1500 characters, replaced each time, `none` clears; in `.brain/`, never in git): it comes back with the session's own checkpoint after a compaction or a resume. The Stop hook asks for a checkpoint once per batch of writes, files changed by shell commands included (Claude Code) |
 | `brain attention [--refresh] [--remote] [--json]` | what waits for you, from the cache; `--refresh` computes it again, `--remote` also asks GitHub and the remotes now; `--json` prints the feed object |
 | `brain attention snooze <id> [--until YYYY-MM-DD]` · `brain attention done <id>` | hide an item until a date (tomorrow by default); clear a question once answered |
-| `brain index` · `brain commit -m "<msg>"` · `brain status` | archive, rebuild indexes, add one `Distil <note>` card per note over its size budget (closed once it is back within budget), move old-layout hubs to `20_Projects/<project>.md`, prune old session state, commit the vault; status also counts repos without a hub and names the plugins the vault needs that are missing |
+| `brain commit -m "<msg>" [<note or path> …] [--all]` | the work of this session, and what no session claims (a note you wrote in Obsidian); what only other sessions wrote in the last day stays out and is listed with its session. A file more than one session wrote, such as the board or the daily, goes in with the first commit. With notes or paths, only those; `--all` (or no session) takes everything. Lines that may hold a secret but are not certain are named after the commit |
+| `brain index` · `brain commit` · `brain status` | archive, rebuild indexes, add one `Distil <note>` card per note over its size budget (closed once it is back within budget), move old-layout hubs to `20_Projects/<project>.md`, prune old session state, commit the vault; status also counts repos without a hub and names the plugins the vault needs that are missing |
 | `brain adopt <path> --as <ws> [--apply] [--language]` | adopt an existing vault in place: dry run first, files moved (never copied or deleted), path links rewritten, a `TASKS.md` checklist turned into cards |
 
 ## Privacy

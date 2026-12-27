@@ -13,7 +13,7 @@ function defaults() {
     root: defaultRoot(),
     git: { mode: 'per-workspace' },
     defaults: { language: 'auto' },
-    stopThresholdMinutes: 0,
+    stopThresholdMinutes: 20,
     budgets: { hub: 4000, note: 8000, state: 600, log: 6000, memory: 8000, decisions: 8000, checkpoint: 600 },
     archiveAfterDays: 14,
     dailyInboxDays: 7,

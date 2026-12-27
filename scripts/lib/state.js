@@ -61,6 +61,99 @@ function writeFacts(vault, sid, text) {
   fs.writeFileSync(factsFile(vault, sid), said + '\n');
 }
 
+// --- the vault files a session wrote and nobody committed yet, so that `commit` can leave the others' out ---
+
+const LIVE_MS = 24 * 3600000;
+const MAX_CARDS = 20;
+const filesFile = (vault, sid) => path.join(stateDirOf(vault), `${safeSid(sid)}.files.json`);
+const relKey = (vault, f) => path.relative(vault, f).replace(/\\/g, '/').normalize('NFC');
+const isCard = (rel) => /(^|\/)(Tasks|Issues)\/[^/]+\.md$/.test(rel) && !rel.startsWith('90_Archive/');
+
+function readFiles(vault, sid) {
+  const d = readJson(filesFile(vault, sid));
+  return { files: (d && d.files) || {}, cards: (d && d.cards) || {} };
+}
+
+const sessionFiles = (vault, sid) => readFiles(vault, sid).files;
+// The cards the session wrote, the latest first; a commit does not empty this list.
+const sessionCards = (vault, sid) => Object.entries(readFiles(vault, sid).cards).sort((a, b) => b[1].localeCompare(a[1])).map(([rel]) => rel);
+
+// `upkeep`: files the index moved or rebuilt, which say nothing about the cards the session works on.
+function recordFiles(vault, sid, files, now = new Date(), { upkeep = false } = {}) {
+  const rels = files.map((f) => relKey(vault, f)).filter((r) => r && !r.startsWith('..') && !r.startsWith('.brain/') && !r.endsWith('.local.md'));
+  if (!sid || !rels.length) return;
+  require('./lock').withLock(vault, () => {
+    const d = readFiles(vault, sid);
+    for (const r of rels) {
+      d.files[r] = now.toISOString();
+      if (!upkeep && isCard(r)) d.cards[r] = now.toISOString();
+    }
+    d.cards = Object.fromEntries(Object.entries(d.cards).sort((a, b) => b[1].localeCompare(a[1])).slice(0, MAX_CARDS));
+    writeJson(filesFile(vault, sid), d);
+  });
+}
+
+// Every session with files here: { sid, files, live }; live = it wrote its state in the last day.
+function fileOwners(vault, now = new Date()) {
+  let names = [];
+  try {
+    names = fs.readdirSync(stateDirOf(vault));
+  } catch {}
+  return names.filter((n) => n.endsWith('.files.json')).map((n) => {
+    const sid = n.slice(0, -'.files.json'.length);
+    const seen = Math.max(...names.filter((f) => f.startsWith(`${sid}.`)).map((f) => {
+      try {
+        return fs.statSync(path.join(stateDirOf(vault), f)).mtimeMs;
+      } catch {
+        return 0;
+      }
+    }));
+    return { sid, files: sessionFiles(vault, sid), live: now.getTime() - seen < LIVE_MS };
+  });
+}
+
+// After a commit: only the files still to commit stay on a session's list. The time of the list is kept: it says when
+// the session was last at work.
+function keepFiles(vault, pending) {
+  for (const { sid, files } of fileOwners(vault)) {
+    const left = Object.fromEntries(Object.entries(files).filter(([r]) => pending.has(r)));
+    if (Object.keys(left).length === Object.keys(files).length) continue;
+    const file = filesFile(vault, sid);
+    const { atime, mtime } = fs.statSync(file);
+    writeJson(file, { ...readFiles(vault, sid), files: left });
+    fs.utimesSync(file, atime, mtime);
+  }
+}
+
+// Every file of the vault with its time and size (hidden folders left out), to see what a command wrote.
+function snapshot(vault) {
+  const seen = new Map();
+  const walk = (dir) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {}
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else {
+        try {
+          const s = fs.statSync(full);
+          seen.set(full, `${s.mtimeMs}:${s.size}`);
+        } catch {}
+      }
+    }
+  };
+  walk(vault);
+  return seen;
+}
+
+function changedSince(before, vault) {
+  const now = snapshot(vault);
+  return [...[...now].filter(([f, v]) => before.get(f) !== v).map(([f]) => f), ...[...before.keys()].filter((f) => !now.has(f))];
+}
+
 // --- per-vault session state ---
 
 const stateFile = (vault, sid) => path.join(stateDirOf(vault), `${safeSid(sid)}.json`);
@@ -97,7 +190,8 @@ function shouldBlock(s, cliLast, now, thresholdMin = 0) {
   // one reminder per batch of writes: writes made before the last reminder never block again
   const blocked = ms(s.lastBlockAt);
   if (blocked !== null && blocked >= ms(s.dirtyAt)) return false;
-  return ms(now) - (lastFlush ?? ms(s.startedAt) ?? ms(now)) >= thresholdMin * 60000;
+  // soon after a write to the vault the reminder waits; a session that never wrote there has nothing recent
+  return lastFlush === null || ms(now) - lastFlush >= thresholdMin * 60000;
 }
 
 // Whether another session wrote its state in this vault since `since`.
@@ -212,6 +306,7 @@ function prune(vault, stateDir, now = new Date(), days = 30) {
 }
 
 module.exports = {
+  sessionFiles, sessionCards, recordFiles, fileOwners, keepFiles, snapshot, changedSince,
   prune, othersActive, readFacts, writeFacts, FACTS_MAX,
   PENDING_TTL_MS, stateDirOf, markCliWrite, cliLastWrite, load, save, fresh, update, markDirty, markFlushed, shouldBlock,
   readIndex, writeIndex, bindSession, detachSession, addWorkspace, writePending, consumePending, activeWorkspace,

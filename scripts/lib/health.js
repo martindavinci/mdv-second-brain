@@ -123,7 +123,7 @@ function stalled(ctx, { now = new Date(), days = 14 } = {}) {
   return out;
 }
 
-function check(ctx, { now = new Date(), days = 14, fix = false } = {}) {
+function check(ctx, { now = new Date(), days = 14, fix = false, skipOrphans = [] } = {}) {
   const vault = ctx.vault;
   const inv = inventory(vault);
   const folded = new Map();
@@ -166,7 +166,9 @@ function check(ctx, { now = new Date(), days = 14, fix = false } = {}) {
     }
   }
 
-  const orphans = inv.live.map((f) => relOf(vault, f)).filter((r) => isOrphanCandidate(r) && !incoming.has(lower(path.basename(r, '.md')))).sort();
+  // folders of reports or logs that nothing links to on purpose
+  const skipped = (r) => skipOrphans.some((d) => lower(r).startsWith(`${lower(d)}/`));
+  const orphans = inv.live.map((f) => relOf(vault, f)).filter((r) => isOrphanCandidate(r) && !skipped(r) && !incoming.has(lower(path.basename(r, '.md')))).sort();
 
   const stale = stalled(ctx, { now, days }).map(({ file, ...s }) => s);
 

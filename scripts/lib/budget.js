@@ -11,6 +11,17 @@ const budgetsOf = (ctx) => ({ ...defaults().budgets, ...(ctx.budgets || {}) });
 const rel = (ctx, f) => path.relative(ctx.vault, f).replace(/\\/g, '/');
 
 
+// The state of a card over its budget ({ chars, budget }), or null.
+function stateOver(ctx, file) {
+  const tasks = require('./tasks');
+  if (!/[\\/](Tasks|Issues)[\\/][^\\/]+\.md$/.test(file) || !fs.existsSync(file)) return null;
+  const { body } = frontmatter.parse(fs.readFileSync(file, 'utf8'));
+  const sec = tasks.sectionOf(body, 'Status') || tasks.sectionOf(body, 'Stato');
+  const chars = sec ? sec.split('\n').slice(1).join('\n').trim().length : 0;
+  const budget = budgetsOf(ctx).state;
+  return chars > budget ? { chars, budget } : null;
+}
+
 function check(ctx) {
   const tasks = require('./tasks');
   const b = budgetsOf(ctx);
@@ -36,12 +47,8 @@ function check(ctx) {
     if (fs.existsSync(file)) over(file, fs.readFileSync(file, 'utf8').length, b[key]);
   }
   for (const file of tasks.itemFiles(ctx.vault)) {
-    const body = frontmatter.parse(fs.readFileSync(file, 'utf8')).body;
-    const sec = tasks.sectionOf(body, 'Status') || tasks.sectionOf(body, 'Stato');
-    if (sec) {
-      const chars = sec.split('\n').slice(1).join('\n').trim().length;
-      if (chars > b.state) out.push({ file: rel(ctx, file), chars, budget: b.state, kind: 'state' });
-    }
+    const long = stateOver(ctx, file);
+    if (long) out.push({ file: rel(ctx, file), ...long, kind: 'state' });
   }
   return out;
 }
@@ -119,4 +126,4 @@ function archiveDecisions(ctx, now = new Date(), days = 14) {
   return moved.length;
 }
 
-module.exports = { check, rotateLogs, archiveDecisions, budgetsOf };
+module.exports = { check, stateOver, rotateLogs, archiveDecisions, budgetsOf };

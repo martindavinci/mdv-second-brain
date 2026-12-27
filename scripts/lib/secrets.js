@@ -14,18 +14,52 @@ const PATTERNS = [
   ['stripe-key', /\b[sr]k_(live|test)_[A-Za-z0-9]{16,}/],
   ['google-key', /\bAIza[0-9A-Za-z_-]{35,}/],
   ['jwt', /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
+  ['bot-token', /(?<![A-Za-z0-9])\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/],
   ['slack-token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
   ['assignment', /(password|passwd|pwd|secret|api[_-]?key|token|client[_-]?secret|[a-z]+_key)\s*[:=]\s*\S{6,}/i],
 ];
 
+// Upper case, lower case and digits together, with nothing of a path, a flag or an address in it.
+const mixed = (s, min) => s.length >= min && /[a-z]/.test(s) && /[A-Z]/.test(s) && /\d/.test(s) && !/[\\/]|^-|^\w+\.\w+$/.test(s);
+const VALUE = '[`"\']?([^\\s`"\',;)|]+)';
+const PASSWORD_WORD = new RegExp(`(?<![\\p{L}\\p{N}_-])(?:password|passwd|passphrase|pass|pwd|pw)\\s+(?:is\\s+|è\\s+)?${VALUE}`, 'giu');
+const PAIR = new RegExp(`\\S+\\s+/\\s+${VALUE}`, 'gu');
+const ACCOUNT = /(?<![\p{L}\p{N}_])(users?|username|login|account|accounts|credentials?|admin|root|utente|utenti|credenziali|accesso|password|passwd|pwd|pw)(?![\p{L}\p{N}_])/iu;
+const NEAR = /(?<![\p{L}\p{N}_])(users?|username|login|token|key|keys|utente|chiave|chiavi|password|credentials?|credenziali)(?![\p{L}\p{N}_])/iu;
+// names of systems and versions written like a password ("Windows11", "Android14")
+const PRODUCT = /^[A-Z]?[a-z]+[A-Z]?[a-z]*\d{1,2}$/;
+
+const values = (re, line) => [...line.matchAll(re)].map((m) => m[1].replace(/[.:]+$/, ''));
+const looksSecret = (v) => mixed(v, 8) && !PRODUCT.test(v);
+
+// Forms with no sign of assignment: a password word followed by its value, and "<user> / <value>" next to an account word.
+function spoken(line) {
+  if (values(PASSWORD_WORD, line).some((v) => looksSecret(v) && !/^[A-Z][a-z]+[A-Z][A-Za-z]*\d?$/.test(v))) return 'password';
+  if (ACCOUNT.test(line) && values(PAIR, line).some(looksSecret)) return 'user / password';
+  return null;
+}
+
+const linesOf = (text) => String(text).split('\n').map((raw) => raw.replace(/\{\{secret:[A-Z0-9_]+\}\}/g, ''));
+
+function certain(line) {
+  const found = PATTERNS.find(([, re]) => re.test(line));
+  return found ? found[0] : spoken(line);
+}
+
 function scan(text) {
-  const hits = [];
-  String(text).split('\n').forEach((raw, i) => {
-    const line = raw.replace(/\{\{secret:[A-Z0-9_]+\}\}/g, '');
-    const found = PATTERNS.find(([, re]) => re.test(line));
-    if (found) hits.push({ line: i + 1, kind: found[0] });
+  return linesOf(text).flatMap((line, i) => {
+    const kind = certain(line);
+    return kind ? [{ line: i + 1, kind }] : [];
   });
-  return hits;
+}
+
+// Lines that may hold a secret: a long mixed string soon after a word such as user, token or key. Said, never refused.
+function doubts(text) {
+  return linesOf(text).flatMap((line, i) => {
+    if (certain(line) || !NEAR.test(line)) return [];
+    const odd = [...line.matchAll(/[^\s`"'()|,;<>[\]]{16,}/g)].filter((m) => mixed(m[0], 16) && (m[0].match(/\d/g) || []).length >= 2);
+    return odd.some((m) => NEAR.test(line.slice(Math.max(0, m.index - 60), m.index))) ? [{ line: i + 1, kind: 'doubt' }] : [];
+  });
 }
 
 function changedFiles(repo, pathspec) {
@@ -46,9 +80,12 @@ function changedFiles(repo, pathspec) {
 // A plugin's released code (minified, full of `token:`-like names) is not the user's writing; its settings still are.
 const PLUGIN_BUNDLE = /(^|\/)\.obsidian\/plugins\/[^/]+\/(main\.js|styles\.css)$/;
 
-function scanChanged(repo, pathspec) {
+// `only`: the repo-relative files the commit takes (all the changed ones when not given). Lines that are only a doubt
+// are added to `unsure`.
+function scanChanged(repo, pathspec, { only, unsure = [] } = {}) {
   const hits = [];
   for (const file of changedFiles(repo, pathspec)) {
+    if (only && !only.has(file)) continue;
     if (file.endsWith('.local.md') || PLUGIN_BUNDLE.test(file)) continue;
     const full = path.join(repo, file);
     let text;
@@ -62,6 +99,7 @@ function scanChanged(repo, pathspec) {
     }
     if (text.includes('\0')) continue;
     for (const h of scan(text)) hits.push({ file, ...h });
+    for (const h of doubts(text)) unsure.push({ file, ...h });
   }
   return hits;
 }
@@ -106,4 +144,4 @@ function setSecret(vault, key, value) {
 
 const placeholder = (key) => `{{secret:${key}}}`;
 
-module.exports = { FILE, scan, scanChanged, readSecrets, setSecret, placeholder };
+module.exports = { FILE, scan, doubts, scanChanged, readSecrets, setSecret, placeholder };

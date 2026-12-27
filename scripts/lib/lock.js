@@ -10,7 +10,21 @@ function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-// Re-entrant within a process; a lock older than staleMs (crashed writer) is broken.
+// A long command keeps its lock while it runs; after deadMs the number may be another program's by now.
+function abandoned(file, staleMs, deadMs = 600000) {
+  const age = Date.now() - fs.statSync(file).mtimeMs;
+  if (age <= staleMs) return false;
+  const pid = Number(fs.readFileSync(file, 'utf8'));
+  if (age > deadMs || !Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    return e.code !== 'EPERM';
+  }
+}
+
+// Re-entrant within a process; a lock older than staleMs whose writer is gone (it crashed) is broken.
 function withLock(vault, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
   const key = normalize(vault);
   if (held.get(key)) {
@@ -31,7 +45,7 @@ function withLock(vault, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       try {
-        if (Date.now() - fs.statSync(file).mtimeMs > staleMs) {
+        if (abandoned(file, staleMs)) {
           fs.rmSync(file, { force: true });
           continue;
         }

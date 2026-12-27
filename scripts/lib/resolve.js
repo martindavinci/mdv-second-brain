@@ -82,17 +82,32 @@ function worktreeMain(cfg, name, dir) {
   if (!main) return null;
   for (const base of ((cfg.workspaces || {})[name] || {}).paths || []) {
     const rel = path.relative(real(base), real(main));
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return path.join(base, rel);
+    // the mapped folder itself may be the repo
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) return path.join(base, rel);
   }
   return null;
 }
 
-// The worktree holding `absPath`, looked for up to the mapped folder → its main folder.
+// The worktree holding `absPath`, looked for up to the mapped folder (past a submodule) → { dir, main }.
 function mainFor(cfg, name, absPath, mappedDir) {
   for (let d = path.resolve(absPath); isInside(d, mappedDir) && normalize(d) !== normalize(mappedDir); d = path.dirname(d)) {
-    if (fs.existsSync(path.join(d, '.git'))) return worktreeMain(cfg, name, d);
+    const main = worktreeMain(cfg, name, d);
+    if (main) return { dir: d, main };
   }
   return null;
+}
+
+// The folders of the project `raw` that `absPath` is in: `main`, the project's own, and `dir`, the checkout we are in (the
+// worktree's, when the project is the repo it belongs to).
+function projectDirs(cfg, name, absPath, raw) {
+  const r = resolveWorkspace(cfg, absPath);
+  const own = path.join(r.mappedDir, raw);
+  const tree = mainFor(cfg, name, absPath, r.mappedDir);
+  // a folder with a hub of its own is that project, worktree or not
+  if (!tree || (projectCandidate(cfg, name, absPath) === raw && normalize(tree.main) !== normalize(own))) return { main: own, dir: own };
+  const up = resolveWorkspace(cfg, tree.main);
+  const main = up.mappedDir ? path.join(up.mappedDir, raw) : own;
+  return { main, dir: normalize(main) === normalize(tree.main) ? tree.dir : main };
 }
 
 // The cwd's project: its first folder under the mapped one, when that folder is a project — a hub or a project folder
@@ -106,8 +121,10 @@ function projectFor(cfg, name, absPath) {
   const vault = vaultPathFor(cfg, name);
   const { findHub } = require('./projects');
   if (findHub(vault, seg)) return seg;
-  const main = mainFor(cfg, name, absPath, r.mappedDir);
-  if (main && normalize(main) !== normalize(absPath)) return projectFor(cfg, name, main);
+  const tree = mainFor(cfg, name, absPath, r.mappedDir);
+  if (tree) return projectFor(cfg, name, tree.main);
+  // notes in a hidden folder are read by nobody
+  if (seg.startsWith('.')) return null;
   if (hasNote(path.join(vault, '20_Projects', seg))) return seg;
   if (isRepo(dir) || subdirs(dir).some(isRepo)) return seg;
   return null;
@@ -142,4 +159,4 @@ function relatedCandidates(mappedDir, project) {
   return names.filter((n) => n !== project && (suffixed(n, project) || suffixed(project, n))).sort();
 }
 
-module.exports = { resolveWorkspace, projectFor, projectCandidate, relatedCandidates, isVault, worktreeMain };
+module.exports = { resolveWorkspace, projectFor, projectDirs, projectCandidate, relatedCandidates, isVault, worktreeMain };

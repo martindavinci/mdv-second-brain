@@ -7,8 +7,9 @@ const vault = require('./lib/vault');
 const tasks = require('./lib/tasks');
 const state = require('./lib/state');
 const git = require('./lib/git');
+const writes = require('./lib/writes');
 const { isInside } = require('./lib/paths');
-const { resolveWorkspace, projectFor, projectCandidate } = require('./lib/resolve');
+const { resolveWorkspace, projectFor, projectDirs, projectCandidate } = require('./lib/resolve');
 const { projectName, parseYmd } = require('./lib/names');
 const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
 
@@ -72,21 +73,25 @@ function systemLanguage(env) {
 function initLanguage(env, name) {
   const { flags, cfg } = env;
   if (str(flags.language) || vault.languageFor(cfg, name)) return str(flags.language);
-  if (!flags.quick) throw languageError(name);
+  if (!flags.quick) throw languageError(env, name);
   return systemLanguage(env);
 }
 
-const languageNote = (env, name, language) => (language && !str(env.flags.language) ? ` (language: ${language}, the system's; another one: brain workspace add ${name} --language <code>)` : '');
+const languageNote = (env, name, language) => (language && !str(env.flags.language) ? ` (language: ${language}, the system's; another one for the notes made from now on: brain workspace add ${name} --language <code>)` : '');
 
-function languageError(name) {
-  return new CliError(4, `language-required: run: brain init ${name} --language <code>`);
+// The command to give again is the one that stopped, with its options.
+function languageError(env, name) {
+  const flags = env.asked || env.flags;
+  const said = ['here', 'config-here'].filter((f) => flags[f]).map((f) => ` --${f}`);
+  for (const f of ['path', 'vault', 'git-mode', 'identity']) if (str(flags[f])) said.push(` --${f} ${/[^\w.:\\/~-]/.test(flags[f]) ? `"${flags[f]}"` : flags[f]}`);
+  return new CliError(4, `language-required: run: brain init ${name}${said.join('')} --language <code>`);
 }
 
 function ensure(env, name, language, repair = false) {
   try {
     return vault.ensureVault(env.cfg, name, { language, cfgFile: env.cfgFile, repair });
   } catch (e) {
-    if (e.message === 'language-required') throw languageError(name);
+    if (e.message === 'language-required') throw languageError(env, name);
     const v = config.vaultPathFor(env.cfg, name);
     // a volume that is not mounted may also say EACCES: the sandbox's advice comes after
     if (e.code && e.path && !fs.existsSync(v) && isInside(e.path, v)) throw new CliError(8, `vault not reachable: ${v} (${e.code}) — connect its drive, or give the workspace another folder: brain workspace add ${name} --vault <folder>${notWritable(e) ? `; otherwise: ${notWritable(e).message}` : ''}`);
@@ -322,7 +327,7 @@ function cmdInit(env, args) {
   if (flags['config-here']) {
     // only on request (the sandbox cannot write the global config): the readable global settings come along
     const file = folderConfigFile(dir);
-    const r = cmdInit({ ...env, cfgFile: file, flags: { ...flags, 'config-here': false } }, args);
+    const r = cmdInit({ ...env, cfgFile: file, asked: flags, flags: { ...flags, 'config-here': false } }, args);
     excludeFromRepo(dir, path.dirname(file));
     return r;
   }
@@ -414,7 +419,7 @@ function cmdWorkspace(env, sub, args) {
         next.skipOrphans = skip.length === 1 && skip[0].toLowerCase() === 'none' ? [] : skip.map((d) => {
           const abs = path.resolve(v, d);
           const inVault = path.relative(v, abs).replace(/\\/g, '/');
-          if (!inVault || inVault.startsWith('..') || path.isAbsolute(inVault) || !fs.existsSync(abs)) throw new CliError(2, `no folder ${d} in the vault`);
+          if (!inVault || inVault.startsWith('..') || path.isAbsolute(inVault) || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new CliError(2, `no folder ${d} in the vault`);
           return inVault;
         });
       }
@@ -425,7 +430,7 @@ function cmdWorkspace(env, sub, args) {
         else delete cfg.workspaces[name].notices;
         save();
       }
-      return out(env, { workspace: name, ...next }, `${name}: folders left out of the orphans: ${next.skipOrphans.join(', ') || 'none'}; line about repos without a hub: ${next.repos ? 'on' : 'off'}`);
+      return out(env, { workspace: name, ...next }, `${name}: folders left out of the orphans: ${next.skipOrphans.join(', ') || 'none'}; line about repos without a hub and hubs without a repo: ${next.repos ? 'on' : 'off'}`);
     }
     // where the attention feed is written (a folder the user made: the plugin never creates it) and how often the
     // network part runs; with no option, what is set now
@@ -717,8 +722,12 @@ function playbookReport(env, ctx, project) {
   const pb = require('./lib/playbooks');
   const pbs = pb.loadPlaybooks(ctx.vault);
   if (!pbs.size) return [];
+  // the project we are in is checked in the checkout we are in, which may be a git worktree
+  const raw = projectFor(env.cfg, ctx.ws, env.cwd);
+  const here = raw && { project: projectName(raw), ...projectDirs(env.cfg, ctx.ws, env.cwd, raw) };
   const all = require('./lib/repos').discover(env.cfg, ctx.ws, ctx.vault).filter((r) => !r.reason && (!project || r.project === project));
   return all
+    .map((r) => (here && r.project === here.project ? { ...r, dir: here.dir } : r))
     .map((r) => {
       const hub = pb.hubData(ctx.vault, r.project);
       if (!hub) return null;
@@ -740,7 +749,7 @@ function cmdCheck(env, args) {
     const r = resolveWorkspace(env.cfg, env.cwd);
     const hub = pb.hubData(ctx.vault, projectName(want));
     if (hub && raw && projectName(raw) === projectName(want) && r.mappedDir) {
-      const dir = require('node:path').join(r.mappedDir, raw);
+      const { dir } = projectDirs(env.cfg, ws, env.cwd, raw);
       projects = [{ project: projectName(want), results: pb.run(ctx.vault, hub, dir), suggestions: pb.suggest(ctx.vault, hub, dir) }].filter((x) => x.results.length || x.suggestions.length);
     }
   }
@@ -1034,39 +1043,44 @@ function commitIdentity(cfg, name, repo) {
 // The changed files a commit takes and the ones it leaves out: with names or paths, only those; with a session, not
 // what only other live sessions wrote; else everything. Paths are relative to the repo, `left` to the vault.
 function commitScope(env, ctx, repo, args) {
-  const prefix = repo.pathspec === '.' ? '' : `${repo.pathspec}/`;
-  const inVault = (f) => f.slice(prefix.length);
+  // by folders, not by length: the vault's path may have its accents written another way on disk
+  const depth = repo.pathspec === '.' ? 0 : repo.pathspec.split('/').length;
+  const inVault = (f) => f.split('/').slice(depth).join('/');
+  const fold = (s) => (['win32', 'darwin'].includes(process.platform) ? s.toLowerCase() : s);
   const key = (f) => inVault(f).normalize('NFC');
   const changed = git.changedPaths(repo.repo, repo.pathspec);
   const owners = state.fileOwners(ctx.vault, env.now || new Date());
   const ownersOf = (f) => owners.filter((o) => key(f) in o.files);
   const sid8 = require('./lib/daily').sid8;
-  const mine = (o) => ctx.sid && o.sid === String(ctx.sid).replace(/[^A-Za-z0-9_-]/g, '_');
+  const mine = (o) => ctx.sid && o.sid === state.safeSid(ctx.sid);
   const left = (files) => files.map((f) => ({ file: inVault(f), sessions: ownersOf(f).filter((o) => !mine(o)).map((o) => sid8(o.sid)) }));
   if (args.length) {
+    const under = (f, n) => fold(key(f)) === fold(n) || fold(key(f)).startsWith(`${fold(n)}/`);
     const named = args.map((a) => {
       const p = [path.resolve(ctx.vault, a), path.resolve(env.cwd, a)].map((x) => path.relative(ctx.vault, x).replace(/\\/g, '/').normalize('NFC')).filter((x) => x && !x.startsWith('..') && !path.isAbsolute(x));
-      const hit = p.find((x) => fs.existsSync(path.join(ctx.vault, x)) || changed.some((f) => key(f) === x || key(f).startsWith(`${x}/`)));
+      const hit = p.find((x) => fs.existsSync(path.join(ctx.vault, x)) || changed.some((f) => under(f, x)));
       if (hit) return hit;
       const note = tasks.findNote(ctx.vault, a);
       if (!note) throw tasks.notFound(ctx.vault, a);
       return rel(ctx, note).normalize('NFC');
     });
-    const only = changed.filter((f) => named.some((n) => key(f) === n || key(f).startsWith(`${n}/`)));
-    const rest = changed.filter((f) => !only.includes(f));
-    return { take: only, only, left: left(rest) };
+    const only = changed.filter((f) => named.some((n) => under(f, n)));
+    const took = new Set(only);
+    return { take: only, only, left: left(changed.filter((f) => !took.has(f))) };
   }
   const without = env.flags.all || !ctx.sid ? [] : changed.filter((f) => {
     const own = ownersOf(f);
     return own.some((o) => o.live) && !own.some(mine);
   });
-  return { take: changed.filter((f) => !without.includes(f)), without, left: left(without) };
+  const others = new Set(without);
+  const take = changed.filter((f) => !others.has(f));
+  return { take, ...(without.length ? { only: take } : {}), left: left(without) };
 }
 
 function leftOutReport(left, max = 10) {
   if (!left.length) return [];
   const show = (l) => `- ${l.file}${l.sessions.length ? ` — session ${l.sessions.join(', ')}` : ''}`;
-  return [`left out (not in this commit): ${left.length}`, ...left.slice(0, max).map(show), ...(left.length > max ? [`+${left.length - max} more`] : []), 'their session commits them; brain commit --all takes everything'];
+  return [`left out (not in this commit): ${left.length}`, ...left.slice(0, max).map(show), ...(left.length > max ? [`+${left.length - max} more`] : []), `${left.some((l) => l.sessions.length) ? 'their session commits them; ' : ''}brain commit --all takes everything`];
 }
 
 function cmdCommit(env, args) {
@@ -1074,9 +1088,10 @@ function cmdCommit(env, args) {
   const msg = requireArg(str(env.flags.m) || str(env.flags.message), '-m <message>');
   const { name, ctx } = workspaceCtx(env);
   // what the index did that needs a word (distil cards) is said before the commit result
-  const before = ctx.sid ? state.snapshot(ctx.vault) : null;
-  const idx = runIndex(env, ctx);
-  if (before) state.recordFiles(ctx.vault, ctx.sid, state.changedSince(before, ctx.vault), env.now || new Date(), { upkeep: true });
+  const w = writes.during(ctx.vault, () => runIndex(env, ctx));
+  if (ctx.sid) state.recordFiles(ctx.vault, ctx.sid, w.files, env.now || new Date(), { upkeep: true });
+  if (w.error) throw w.error;
+  const idx = w.value;
   const said = distilReport(idx.distil).replace(/^; /, '').split('; ').filter(Boolean);
   // the page others read is behind the board: said here, at the end of a piece of work
   const behind = require('./lib/publicboard').reminder(env.cfg, name, ctx);
@@ -1092,7 +1107,7 @@ function cmdCommit(env, args) {
   const hits = secrets.scanChanged(repo.repo, repo.pathspec, { only: new Set(scope.take), unsure });
   if (hits.length) throw new CliError(5, hits.map((h) => `secrets found: ${h.file}:${h.line} (${h.kind}) — move to secrets.local.md`).join('\n'));
   vault.applyGitConfig(env.cfg, name, repo.repo);
-  const r = git.commitPath(repo.repo, repo.pathspec, msg.startsWith('brain:') ? msg : `brain: ${msg}`, { identity: commitIdentity(env.cfg, name, repo.repo), only: scope.only, without: scope.without });
+  const r = git.commitPath(repo.repo, repo.pathspec, msg.startsWith('brain:') ? msg : `brain: ${msg}`, { identity: commitIdentity(env.cfg, name, repo.repo), only: scope.only });
   state.keepFiles(ctx.vault, new Set(scope.left.map((l) => l.file.normalize('NFC'))));
   const lines = [r.committed ? 'committed' : r.reason === 'no-changes' ? 'nothing to commit' : 'git unavailable'];
   if (unsure.length) lines.push(...unsure.slice(0, 10).map((h) => `may hold a secret: ${h.file}:${h.line}`), 'look at them: a secret goes to secrets.local.md (brain secret set), and the user must know it is in the history of the vault');
@@ -1453,12 +1468,10 @@ function locked(env, fn, { track = !READS.has(env.sub) } = {}) {
   }
   return require('./lib/lock').withLock(v, () => {
     if (!sid || !track) return fn();
-    const before = state.snapshot(v);
-    try {
-      return fn();
-    } finally {
-      state.recordFiles(v, sid, state.changedSince(before, v), env.now || new Date());
-    }
+    const w = writes.during(v, fn);
+    state.recordFiles(v, sid, w.files, env.now || new Date());
+    if (w.error) throw w.error;
+    return w.value;
   });
 }
 
@@ -1512,7 +1525,6 @@ const ERRORS = {
   'name-taken': (e) => new CliError(6, `name taken: ${e.file}`),
   'not-found': (e) => new CliError(2, `not found${e.query ? `: "${e.query}"${e.near && e.near.length ? ` — the closest: ${e.near.map((n) => `"${n}"`).join(', ')}` : ''}` : ''}`),
   'question-open': (e) => new CliError(6, `already open since ${e.date} for ${e.to}: ${e.text}`),
-  'too-many-paths': () => new CliError(2, 'too many files to leave out or to name in one commit: use --all, or commit a folder at a time'),
   'not-an-item': () => new CliError(2, 'not a task or issue, and no card on a board'),
   claimed: (e, now) => new CliError(9, `claimed by ${e.by} until ${hhmmOf(e.until, now)}: ${e.file} — wait, or ask the agent that holds it to release it`),
   protected: () => new CliError(2, 'refused: generated files, boards, Home.md and the archive are not edited by note commands'),

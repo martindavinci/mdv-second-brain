@@ -67,11 +67,75 @@ const LIVE_MS = 24 * 3600000;
 const MAX_CARDS = 20;
 const filesFile = (vault, sid) => path.join(stateDirOf(vault), `${safeSid(sid)}.files.json`);
 const relKey = (vault, f) => path.relative(vault, f).replace(/\\/g, '/').normalize('NFC');
+// The same with the name the file has on disk: a tool may be given another case.
+function onDisk(vault, f) {
+  try {
+    const rel = relKey(fs.realpathSync.native(vault), fs.realpathSync.native(f));
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
+  } catch {}
+  return relKey(vault, f);
+}
 const isCard = (rel) => /(^|\/)(Tasks|Issues)\/[^/]+\.md$/.test(rel) && !rel.startsWith('90_Archive/');
+
+const notedFile = (vault, sid) => path.join(stateDirOf(vault), `${safeSid(sid)}.files.log`);
+const isListed = (r) => r && !r.startsWith('..') && !r.startsWith('.brain/') && !r.endsWith('.local.md');
+
+function readNoted(file) {
+  try {
+    return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((l) => {
+      try {
+        return [JSON.parse(l)];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
+function addFiles(d, rels, at, upkeep) {
+  for (const r of rels) {
+    d.files[r] = at;
+    if (!upkeep && isCard(r)) d.cards[r] = at;
+  }
+  return d;
+}
 
 function readFiles(vault, sid) {
   const d = readJson(filesFile(vault, sid));
-  return { files: (d && d.files) || {}, cards: (d && d.cards) || {} };
+  const all = { files: (d && d.files) || {}, cards: (d && d.cards) || {} };
+  for (const { file, at } of readNoted(notedFile(vault, sid))) addFiles(all, [file], at);
+  return all;
+}
+
+// A file a tool wrote. A hook never waits for the vault: it adds a line to a file of its own, which the next command
+// takes in.
+function noteFile(vault, sid, file, now = new Date()) {
+  const rel = onDisk(vault, file);
+  if (!sid || !isListed(rel)) return;
+  fs.mkdirSync(stateDirOf(vault), { recursive: true });
+  fs.appendFileSync(notedFile(vault, sid), JSON.stringify({ file: rel, at: now.toISOString() }) + '\n');
+}
+
+// Under the lock: the lines of the hooks into the list. Moved aside first, so a line written meanwhile is not lost.
+function takeNoted(vault, sid) {
+  const file = notedFile(vault, sid);
+  const aside = `${file}.taken`;
+  try {
+    if (!fs.existsSync(aside)) fs.renameSync(file, aside);
+  } catch {
+    return;
+  }
+  const timeOf = (f) => (fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0);
+  // the time of the list says when the session was last at work
+  const seen = new Date(Math.max(timeOf(aside), timeOf(filesFile(vault, sid))));
+  const d = readJson(filesFile(vault, sid)) || {};
+  const all = { files: d.files || {}, cards: d.cards || {} };
+  for (const { file: f, at } of readNoted(aside)) addFiles(all, [f], at);
+  writeJson(filesFile(vault, sid), all);
+  fs.utimesSync(filesFile(vault, sid), seen, seen);
+  fs.rmSync(aside, { force: true });
 }
 
 const sessionFiles = (vault, sid) => readFiles(vault, sid).files;
@@ -80,14 +144,11 @@ const sessionCards = (vault, sid) => Object.entries(readFiles(vault, sid).cards)
 
 // `upkeep`: files the index moved or rebuilt, which say nothing about the cards the session works on.
 function recordFiles(vault, sid, files, now = new Date(), { upkeep = false } = {}) {
-  const rels = files.map((f) => relKey(vault, f)).filter((r) => r && !r.startsWith('..') && !r.startsWith('.brain/') && !r.endsWith('.local.md'));
+  const rels = files.map((f) => relKey(vault, f)).filter(isListed);
   if (!sid || !rels.length) return;
   require('./lock').withLock(vault, () => {
-    const d = readFiles(vault, sid);
-    for (const r of rels) {
-      d.files[r] = now.toISOString();
-      if (!upkeep && isCard(r)) d.cards[r] = now.toISOString();
-    }
+    takeNoted(vault, sid);
+    const d = addFiles(readFiles(vault, sid), rels, now.toISOString(), upkeep);
     d.cards = Object.fromEntries(Object.entries(d.cards).sort((a, b) => b[1].localeCompare(a[1])).slice(0, MAX_CARDS));
     writeJson(filesFile(vault, sid), d);
   });
@@ -99,8 +160,8 @@ function fileOwners(vault, now = new Date()) {
   try {
     names = fs.readdirSync(stateDirOf(vault));
   } catch {}
-  return names.filter((n) => n.endsWith('.files.json')).map((n) => {
-    const sid = n.slice(0, -'.files.json'.length);
+  const sids = new Set(names.filter((n) => /\.files\.(json|log)$/.test(n)).map((n) => n.replace(/\.files\.(json|log)$/, '')));
+  return [...sids].map((sid) => {
     const seen = Math.max(...names.filter((f) => f.startsWith(`${sid}.`)).map((f) => {
       try {
         return fs.statSync(path.join(stateDirOf(vault), f)).mtimeMs;
@@ -116,42 +177,15 @@ function fileOwners(vault, now = new Date()) {
 // the session was last at work.
 function keepFiles(vault, pending) {
   for (const { sid, files } of fileOwners(vault)) {
+    takeNoted(vault, sid);
     const left = Object.fromEntries(Object.entries(files).filter(([r]) => pending.has(r)));
     if (Object.keys(left).length === Object.keys(files).length) continue;
     const file = filesFile(vault, sid);
+    if (!fs.existsSync(file)) continue;
     const { atime, mtime } = fs.statSync(file);
     writeJson(file, { ...readFiles(vault, sid), files: left });
     fs.utimesSync(file, atime, mtime);
   }
-}
-
-// Every file of the vault with its time and size (hidden folders left out), to see what a command wrote.
-function snapshot(vault) {
-  const seen = new Map();
-  const walk = (dir) => {
-    let entries = [];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {}
-    for (const e of entries) {
-      if (e.name.startsWith('.')) continue;
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) walk(full);
-      else {
-        try {
-          const s = fs.statSync(full);
-          seen.set(full, `${s.mtimeMs}:${s.size}`);
-        } catch {}
-      }
-    }
-  };
-  walk(vault);
-  return seen;
-}
-
-function changedSince(before, vault) {
-  const now = snapshot(vault);
-  return [...[...now].filter(([f, v]) => before.get(f) !== v).map(([f]) => f), ...[...before.keys()].filter((f) => !now.has(f))];
 }
 
 // --- per-vault session state ---
@@ -306,7 +340,7 @@ function prune(vault, stateDir, now = new Date(), days = 30) {
 }
 
 module.exports = {
-  sessionFiles, sessionCards, recordFiles, fileOwners, keepFiles, snapshot, changedSince,
+  safeSid, relKey, sessionFiles, sessionCards, recordFiles, noteFile, fileOwners, keepFiles,
   prune, othersActive, readFacts, writeFacts, FACTS_MAX,
   PENDING_TTL_MS, stateDirOf, markCliWrite, cliLastWrite, load, save, fresh, update, markDirty, markFlushed, shouldBlock,
   readIndex, writeIndex, bindSession, detachSession, addWorkspace, writePending, consumePending, activeWorkspace,

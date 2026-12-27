@@ -16,25 +16,27 @@ const PATTERNS = [
   ['jwt', /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
   ['bot-token', /(?<![A-Za-z0-9])\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/],
   ['slack-token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
-  ['assignment', /(password|passwd|pwd|secret|api[_-]?key|token|client[_-]?secret|[a-z]+_key)\s*[:=]\s*\S{6,}/i],
+  ['assignment', /(password|passwd|pwd|secret|api[_-]?key|token|client[_-]?secret|[a-z]{1,40}_key)\s*[:=]\s*\S{6,}/i],
 ];
 
 // Upper case, lower case and digits together, with nothing of a path, a flag or an address in it.
 const mixed = (s, min) => s.length >= min && /[a-z]/.test(s) && /[A-Z]/.test(s) && /\d/.test(s) && !/[\\/]|^-|^\w+\.\w+$/.test(s);
-const VALUE = '[`"\']?([^\\s`"\',;)|]+)';
-const PASSWORD_WORD = new RegExp(`(?<![\\p{L}\\p{N}_-])(?:password|passwd|passphrase|pass|pwd|pw)\\s+(?:is\\s+|è\\s+)?${VALUE}`, 'giu');
-const PAIR = new RegExp(`\\S+\\s+/\\s+${VALUE}`, 'gu');
+// every length is bounded: a line may be a whole pasted file
+const VALUE = '[`"\']?([^\\s`"\',;)|]{8,200})';
+const LINK = '(?:\\s{0,3}[:=]\\s{0,3}|\\s{1,3}(?:(?:is|è)\\s{1,3}|(?:of|for|del|della|dello|di|per)\\s[^\\n:=]{1,40}?\\s(?:is|è)\\s{1,3})?)';
+const PASSWORD_WORD = new RegExp(`(?<![\\p{L}\\p{N}_-])(?:password|passwd|passphrase|pass|pwd|pw)${LINK}${VALUE}`, 'giu');
+const PAIR = new RegExp(`(?<=\\S\\s{1,3}/\\s{1,3})${VALUE}`, 'gu');
 const ACCOUNT = /(?<![\p{L}\p{N}_])(users?|username|login|account|accounts|credentials?|admin|root|utente|utenti|credenziali|accesso|password|passwd|pwd|pw)(?![\p{L}\p{N}_])/iu;
 const NEAR = /(?<![\p{L}\p{N}_])(users?|username|login|token|key|keys|utente|chiave|chiavi|password|credentials?|credenziali)(?![\p{L}\p{N}_])/iu;
-// names of systems and versions written like a password ("Windows11", "Android14")
-const PRODUCT = /^[A-Z]?[a-z]+[A-Z]?[a-z]*\d{1,2}$/;
+// names written like a password: words with one number, at the end or before a capital ("Windows11", "OAuth2Client")
+const NAME = /^[A-Za-z]+\d{1,4}(?:[A-Z][A-Za-z]*)?$/;
 
 const values = (re, line) => [...line.matchAll(re)].map((m) => m[1].replace(/[.:]+$/, ''));
-const looksSecret = (v) => mixed(v, 8) && !PRODUCT.test(v);
+const looksSecret = (v) => mixed(v, 8) && !NAME.test(v);
 
-// Forms with no sign of assignment: a password word followed by its value, and "<user> / <value>" next to an account word.
+// Forms the patterns do not see: a password word followed by its value, and "<user> / <value>" next to an account word.
 function spoken(line) {
-  if (values(PASSWORD_WORD, line).some((v) => looksSecret(v) && !/^[A-Z][a-z]+[A-Z][A-Za-z]*\d?$/.test(v))) return 'password';
+  if (values(PASSWORD_WORD, line).some(looksSecret)) return 'password';
   if (ACCOUNT.test(line) && values(PAIR, line).some(looksSecret)) return 'user / password';
   return null;
 }

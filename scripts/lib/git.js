@@ -22,12 +22,12 @@ function trust(repo) {
 const safeArgs = () => [...trusted].flatMap((d) => ['-c', `safe.directory=${d}`]);
 
 // Exact output: porcelain status lines start with a meaningful space, so never trim those.
-function runRaw(cwd, args) {
-  return execFileSync('git', [...safeArgs(), ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+function runRaw(cwd, args, input) {
+  return execFileSync('git', [...safeArgs(), ...args], { cwd, encoding: 'utf8', stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], input, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
 }
 
-function run(cwd, args) {
-  return runRaw(cwd, args).trim();
+function run(cwd, args, input) {
+  return runRaw(cwd, args, input).trim();
 }
 
 // Pathspec matched as a plain path ("team[1]" never globs to "team1").
@@ -97,37 +97,42 @@ function changedPaths(repo, pathspec) {
   return out.split('\0').filter(Boolean).map((l) => l.slice(3));
 }
 
-// Windows refuses a longer command line.
+// Windows refuses a longer command line: past this the paths go through the standard input (git 2.26 or later).
 const MAX_ARGS = 24000;
 
-// `only`: just these paths; `without`: everything under pathspec but these. All relative to the repo.
-function commitPath(repo, pathspec, message, { identity, only, without = [] } = {}) {
+function runOn(repo, args, files) {
+  const spec = files.map(literal);
+  if (spec.join(' ').length <= MAX_ARGS) return run(repo, [...args, '--', ...spec]);
+  return run(repo, [...args, '--pathspec-from-file=-', '--pathspec-file-nul'], spec.join('\0'));
+}
+
+// `only`: just these paths, relative to the repo; else everything under pathspec.
+function commitPath(repo, pathspec, message, { identity, only } = {}) {
   if (!available()) return { committed: false, reason: 'git-unavailable' };
   if (only && !only.length) return { committed: false, reason: 'no-changes' };
   // `only` comes from changedPaths, already without the private files: next to a literal path in an untracked folder
   // the glob exclusions would make git skip it
-  const spec = ['--', ...(only ? only.map(literal) : [literal(pathspec), ...without.map((f) => `:(exclude,literal)${f}`), ...NEVER])];
-  if (spec.join(' ').length > MAX_ARGS) throw new Error('too-many-paths');
+  const spec = ['--', literal(pathspec), ...NEVER];
   try {
     if (only) {
       // a path already gone from the index (a note moved with git) would stop `add`
       const there = only.filter((f) => fs.existsSync(path.join(repo, f)));
       const gone = only.filter((f) => !there.includes(f));
-      if (there.length) run(repo, ['add', '-A', '--', ...there.map(literal)]);
-      if (gone.length) run(repo, ['rm', '-q', '--cached', '--ignore-unmatch', '--', ...gone.map(literal)]);
+      if (there.length) runOn(repo, ['add', '-A'], there);
+      if (gone.length) runOn(repo, ['rm', '-q', '--cached', '--ignore-unmatch'], gone);
     } else run(repo, ['add', '-A', ...spec]);
   } catch (e) {
     // nothing on disk or in the index under that literal path
     if (/did not match any files/.test(String(e.stderr || ''))) return { committed: false, reason: 'no-changes' };
     throw e;
   }
-  try {
-    run(repo, ['diff', '--cached', '--quiet', ...spec]);
-    return { committed: false, reason: 'no-changes' };
-  } catch {
-    run(repo, [...identityArgs(identity), 'commit', '-q', '-m', message, ...spec]);
-    return { committed: true };
-  }
+  const staged = new Set(runRaw(repo, ['diff', '--cached', '--no-renames', '--name-only', '-z', ...(only ? ['--', literal(pathspec)] : spec)]).split('\0').filter(Boolean));
+  const take = only && only.filter((f) => staged.has(f));
+  if (!(take || [...staged]).length) return { committed: false, reason: 'no-changes' };
+  const commit = [...identityArgs(identity), 'commit', '-q', '-m', message];
+  if (take) runOn(repo, commit, take);
+  else run(repo, [...commit, ...spec]);
+  return { committed: true };
 }
 
 // Private files git already tracks under pathspec (they must be untracked before any commit).
@@ -145,6 +150,7 @@ function moveFile(src, dest) {
     try {
       run(top, ['ls-files', '--error-unmatch', '--', src]);
       run(top, ['mv', '--', src, dest]);
+      require('./writes').noteMove(src, dest);
       return dest;
     } catch {}
   }

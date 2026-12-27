@@ -50,7 +50,7 @@ function context(ctx, project, { notes = [] } = {}) {
   const openIdeas = ideas.listIdeas(ctx, { project: p || undefined, open: true, limit: 0 }).filter((i) => p || !i.project).length;
   out.push(`open bugs: ${bugs} · open ideas: ${openIdeas}`);
   try {
-    out.push(...require('./distil').contextLines(JSON.parse(fs.readFileSync(path.join(ctx.vault, '.brain', 'oversize.json'), 'utf8')), ctx.lang));
+    out.push(...require('./distil').contextLines(require('./distil').unclaimed(ctx.vault, ctx.sid, ctx.now), ctx.lang));
   } catch {}
   return clip(out.filter(Boolean).join('\n'), CONTEXT_MAX);
 }

@@ -21,7 +21,7 @@ function sessionContext(env, ws, sid, cwd) {
   const state = require('./lib/state');
   const daily = require('./lib/daily');
   const tasks = require('./lib/tasks');
-  const { resolveWorkspace, projectFor, relatedCandidates } = require('./lib/resolve');
+  const { resolveWorkspace, projectFor, projectDirs, relatedCandidates } = require('./lib/resolve');
   const { projectName } = require('./lib/names');
   const { buildSessionContext } = require('./lib/context');
 
@@ -57,8 +57,7 @@ function sessionContext(env, ws, sid, cwd) {
     o.facts = state.readFacts(v, sid);
     if (!o.ownState) o.lastState = daily.lastSessionState(v, sid, cfg.budgets.checkpoint);
     try {
-      const taken = new Set(require('./lib/claims').list(v, now).filter((c) => c.session && c.session !== daily.sid8(sid)).map((c) => c.file));
-      o.oversize = JSON.parse(fs.readFileSync(path.join(v, '.brain', 'oversize.json'), 'utf8')).filter((x) => !taken.has(x.file));
+      o.oversize = require('./lib/distil').unclaimed(v, sid, now);
     } catch {}
     // what waits for the user: only the cache the Stop hook keeps, never git or the network here
     if (!cfg.local) {
@@ -73,7 +72,7 @@ function sessionContext(env, ws, sid, cwd) {
   // only the current project: two git calls in its repo
   if (lang && o.projectNoteExists && r.mappedDir) {
     const stale = require('./lib/stale');
-    const s = stale.check(v, { project: o.project, dir: path.join(r.mappedDir, raw) });
+    const s = stale.check(v, { project: o.project, dir: projectDirs(cfg, ws, cwd, raw).main });
     if (s) o.staleHub = stale.message(s);
   }
   // playbooks: the ones the hub links (with failing checks) and the ones whose applies_when matches this repo
@@ -82,7 +81,7 @@ function sessionContext(env, ws, sid, cwd) {
     const pbs = pb.loadPlaybooks(v);
     if (pbs.size) {
       const hub = o.projectNoteExists ? pb.hubData(v, o.project) || {} : {};
-      const dir = path.join(r.mappedDir, raw);
+      const { dir } = projectDirs(cfg, ws, cwd, raw);
       o.playbookLines = [pb.contextLine(pb.run(v, hub, dir, pbs)), pb.suggestionLine(pb.suggest(v, hub, dir, pbs), o.project, { hub: o.projectNoteExists })].filter(Boolean);
     }
   }
@@ -93,18 +92,20 @@ function sessionContext(env, ws, sid, cwd) {
 
 // The cards a reminder is about: the open ones this session wrote (the ones in progress when there are any), else the
 // ones in progress in the project of the folder, when they are few enough to mean something.
-function cardsOf(cfg, ws, v, sid, cwd) {
+function cardsOf(cfg, ws, v, sid, cwd, now) {
   const tasks = require('./lib/tasks');
   const { projectFor } = require('./lib/resolve');
   const { projectName } = require('./lib/names');
+  const state = require('./lib/state');
   const items = tasks.listItems({ vault: v }).filter((i) => i.status === 'todo' || i.status === 'in-progress');
-  const own = require('./lib/state').sessionCards(v, sid);
-  const at = (i) => own.indexOf(path.relative(v, i.file).replace(/\\/g, '/').normalize('NFC'));
+  const own = state.sessionCards(v, sid);
+  const at = (i) => own.indexOf(state.relKey(v, i.file));
   const mine = items.filter((i) => at(i) >= 0).sort((a, b) => at(a) - at(b));
   const doing = mine.filter((i) => i.status === 'in-progress');
   if (mine.length) return (doing.length ? doing : mine).slice(0, 3).map((i) => i.name);
   const raw = projectFor(cfg, ws, cwd);
-  const here = items.filter((i) => i.status === 'in-progress' && i.project === (raw ? projectName(raw) : null));
+  const others = new Set(state.fileOwners(v, now).filter((o) => o.live && o.sid !== state.safeSid(sid)).flatMap((o) => state.sessionCards(v, o.sid)));
+  const here = items.filter((i) => i.status === 'in-progress' && i.project === (raw ? projectName(raw) : null) && !others.has(state.relKey(v, i.file)));
   return here.length <= 3 ? here.map((i) => i.name) : [];
 }
 
@@ -139,7 +140,7 @@ function touched(env, sid, abs, out, gone = false) {
   const r = resolveWorkspace(cfg, abs);
   if (r.status === 'mapped' && r.via === 'vault') {
     if (!vault.languageFor(cfg, r.name)) return;
-    state.recordFiles(r.vault, sid, [abs], now);
+    state.noteFile(r.vault, sid, abs, now);
     if (!idx.workspaces.includes(r.name)) return;
     state.markFlushed(r.vault, sid, now, r.name);
     const long = gone ? null : require('./lib/budget').stateOver({ vault: r.vault, budgets: cfg.budgets }, abs);
@@ -160,7 +161,7 @@ function touched(env, sid, abs, out, gone = false) {
   s.dirtyAt = now.toISOString();
   const sec = daily.ensureSessionSection(v, lang, sid, now, { startedAt: s.startedAt });
   s.dailyFile = sec.file;
-  if (sec.created) state.recordFiles(v, sid, [sec.file], now);
+  if (sec.created) state.noteFile(v, sid, sec.file, now);
   if (ws !== idx.origin) state.addWorkspace(stateDir, sid, ws);
   // every change of workspace is announced, the way back to the origin too: the model must drop the
   // previous workspace's CLI line before writing anything
@@ -328,10 +329,10 @@ function handle(event, input, env) {
       const byShell = changedByShell[ws] || [];
       const s = state.load(v, sid);
       if (!s || !state.shouldBlock(s, state.cliLastWrite(v, sid), now, cfg.stopThresholdMinutes)) continue;
+      const cards = cardsOf(cfg, ws, v, sid, cwd, now);
+      const behind = boardReminder(cfg, ws, { vault: v, boardFile: path.join(v, require('./lib/config').boardPathFor(cfg, ws)), lang: vault.languageFor(cfg, ws) });
       s.lastBlockAt = now.toISOString();
       state.save(v, sid, s);
-      const cards = cardsOf(cfg, ws, v, sid, cwd);
-      const behind = boardReminder(cfg, ws, { vault: v, boardFile: path.join(v, require('./lib/config').boardPathFor(cfg, ws)), lang: vault.languageFor(cfg, ws) });
       return JSON.stringify({
         decision: 'block',
         reason: `[second-brain] Update your session section in ${require('./lib/daily').dailyPath(v, now)} with the CLI \`checkpoint --log "…"\` (any one of --status/--next/--open/--log is enough), and ${cards.length ? `the state (\`note status\`), TODO and Log of ${cards.map((n) => `[[${n}]]`).join(', ')} if they changed` : 'the state of the card of this work, if it has one'} (workspace ${ws}).${byShell.length ? ` Changed by commands: ${byShell.slice(0, 3).map((f) => path.relative(cwd, f).replace(/\\/g, '/')).join(', ')}${byShell.length > 3 ? `, +${byShell.length - 3} more` : ''}.` : ''} The user already has your reply: do not write it again and do not mention this; end after the commands, with a few words at most.${behind ? ` Also: ${behind} (the skill's board.md says when to publish and when to tell the user).` : ''}`,

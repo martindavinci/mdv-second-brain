@@ -76,8 +76,10 @@ function lookup(idx, name) {
       if (idx.has(lower(k))) return idx.get(lower(k));
       continue;
     }
-    for (let n = 1, key = k; idx.has(lower(key)); n++, key = `${k} ${n}`) {
-      const file = idx.get(lower(key));
+    // all of them: the first may be in the archive
+    const base = lower(k);
+    for (const [key, file] of idx) {
+      if (!key.startsWith(base) || !/^( \d+)?$/.test(key.slice(base.length))) continue;
       const { title } = frontmatter.parse(fs.readFileSync(file, 'utf8')).data;
       if (title && sameTitle(title, name)) return file;
     }
@@ -224,9 +226,16 @@ let stockStates = null;
 function stockState(lang, kind) {
   return STATE_LINE.exec(templates.load(lang, `${kind}.md`))[2];
 }
+// the state of a card about a note over its budget (written by the distil module) is the plugin's too
+const OVER_BUDGET = /^\d+\/\d+ (?:chars: .* is over budget|caratteri: .* supera il limite) — /;
 function isStock(text) {
   if (!stockStates) stockStates = new Set(Object.keys(STATE_WORDS).flatMap((l) => ITEM_KINDS.map((k) => stockState(l, k))));
-  return stockStates.has(text) || MOVED.test(text);
+  return stockStates.has(text) || MOVED.test(text) || OVER_BUDGET.test(text);
+}
+
+function hasStockState(file) {
+  const m = STATE_LINE.exec(fs.readFileSync(file, 'utf8'));
+  return !!m && isStock(m[2].trim());
 }
 
 // The text with the state for `status` in place of a stock one that is the whole section; a written state is kept.
@@ -236,6 +245,7 @@ function restate(ctx, text, kind, status) {
   const after = text.slice(m.index + m[0].length);
   if (!/^\s*(#|$)/.test(after)) return text;
   const words = STATE_WORDS[ctx.lang] || STATE_WORDS.en;
+  if (OVER_BUDGET.test(m[2]) && !['completed', 'discarded'].includes(status)) return text;
   const said = words[status] ? `${words[status]} ${today(ctx)}.` : stockState(ctx.lang, kind);
   return text.slice(0, m.index) + m[1] + said + after;
 }
@@ -790,6 +800,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 }
 
 module.exports = {
+  hasStockState,
   KINDS, ITEM_KINDS, planItem, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,

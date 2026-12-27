@@ -72,6 +72,11 @@ function sync(ctx, oversize) {
   const over = new Map(notes.map((o) => [noExt(o.file).toLowerCase(), o]));
   const cardFor = (o) => cards.get(noExt(o.file).toLowerCase()) || cards.get(base(o).toLowerCase());
 
+  const say = (file, o) => {
+    const said = w.status(o.chars, o.budget, `[[${noExt(o.file)}|${base(o)}]]`);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/(## (?:Status|Stato)\r?\n)[^\r\n]*/, (_, h) => h + said));
+  };
+
   for (const o of notes) {
     const note = base(o);
     const card = cardFor(o);
@@ -90,12 +95,14 @@ function sync(ctx, oversize) {
         const n = tasks.readNote(r.file);
         n.data.distils = `[[${noExt(o.file)}]]`;
         tasks.writeNote(ctx, r.file, n);
-        const link = `[[${noExt(o.file)}|${note}]]`;
-        const text = fs.readFileSync(r.file, 'utf8').replace(/(## (?:Status|Stato)\r?\n)[^\r\n]*/, (_, h) => `${h}${w.status(o.chars, o.budget, link)}`);
-        fs.writeFileSync(r.file, text);
+        say(r.file, o);
         res.created.push(r.name);
       } else if (card.status === 'completed' && !card.archived) {
+        const file = tasks.findNote(ctx.vault, card.name);
+        const stock = tasks.hasStockState(file);
         tasks.moveItem(ctx, card.name, 'todo', { reason: `over budget again (${o.chars}/${o.budget})` });
+        // a state someone wrote stays, the Log says why the card is open again
+        if (stock) say(file, o);
         res.reopened.push(card.name);
       }
     } catch (e) {
@@ -115,6 +122,13 @@ function sync(ctx, oversize) {
   return res;
 }
 
+// The notes over their budget that no other session has claimed.
+function unclaimed(vault, sid, now = new Date()) {
+  const me = sid && require('./daily').sid8(sid);
+  const taken = new Set(require('./claims').list(vault, now).filter((c) => c.session && c.session !== me).map((c) => c.file));
+  return JSON.parse(fs.readFileSync(path.join(vault, '.brain', 'oversize.json'), 'utf8')).filter((x) => !taken.has(x.file));
+}
+
 // The session-context lines for .brain/oversize.json.
 function contextLines(oversize, lang) {
   const notes = oversize.filter((x) => !isState(x));
@@ -128,4 +142,4 @@ function contextLines(oversize, lang) {
   return out;
 }
 
-module.exports = { sync, contextLines, projectOf };
+module.exports = { sync, unclaimed, contextLines, projectOf };

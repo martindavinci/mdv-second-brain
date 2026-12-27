@@ -217,8 +217,15 @@ function cmdItems(env, kind, sub, args) {
       if (!file) throw tasks.notFound(ctx.vault, itemName());
       const note = tasks.readNote(file);
       if (!tasks.ITEM_KINDS.includes(tasks.kindOf(file, note.data))) throw new Error('not-an-item');
-      const old = require('./lib/taken').take(ctx.vault, file, ctx.sid, { now, force: !!flags.force });
-      const r = note.data.status === 'in-progress' ? { name: path.basename(file, '.md'), file } : tasks.moveItem(ctx, itemName(), 'in-progress');
+      const taken = require('./lib/taken');
+      const name = path.basename(file, '.md');
+      const { status } = note.data;
+      if (status === 'completed' || status === 'discarded') throw new CliError(2, `${name} is ${status}${note.data.completed_at ? ` since ${note.data.completed_at}` : ''}: to work on it again, first brain ${kind} move "${name}" in-progress`);
+      // a card that is not in progress is nobody's, whatever was written before
+      const old = status === 'in-progress' ? taken.check(ctx.vault, file, ctx.sid, { now, force: !!flags.force }) : null;
+      const r = status === 'in-progress' ? { name, file } : tasks.moveItem(ctx, itemName(), 'in-progress');
+      if (status !== 'in-progress') taken.drop(ctx.vault, r.file, now);
+      taken.take(ctx.vault, r.file, ctx.sid, now);
       state.markCliWrite(ctx.vault, ctx.sid, now);
       const said = !old ? '' : old.live ? ` (it was session ${sid8(old.session)}'s: tell that session)` : ` (it was session ${sid8(old.session)}'s, silent since ${old.seen ? hhmmOf(old.seen, now) : 'long ago'})`;
       return out(env, { name: r.name, file: r.file, session: ctx.sid, ...(old ? { from: old.session } : {}) }, `taken: ${r.name}${said}`);
@@ -1119,6 +1126,7 @@ function runIndex(env, ctx) {
   const hubConflicts = projects.hubConflicts(ctx.vault);
   const archived = tasks.archiveDone(ctx, now, cfg.archiveAfterDays);
   const ideasArchived = require('./lib/ideas').archiveIdeas(ctx, now, cfg.archiveAfterDays);
+  const handoffs = require('./lib/papers').archiveAnswered(ctx, now, cfg.archiveAfterDays);
   const budget = require('./lib/budget');
   const rotated = budget.rotateLogs(ctx);
   const decisions = budget.archiveDecisions(ctx, now, cfg.archiveAfterDays);
@@ -1139,7 +1147,7 @@ function runIndex(env, ctx) {
   fs.writeFileSync(path.join(ctx.vault, '.brain', 'oversize.json'), JSON.stringify(oversize, null, 2) + '\n');
   state.prune(ctx.vault, stateDirOf(env), now);
   state.markCliWrite(ctx.vault, ctx.sid);
-  return { hubsMoved, hubConflicts, archived: archived.length, ideasArchived, rotated, decisions, dailies: dailies.length, oversize, distil };
+  return { hubsMoved, hubConflicts, archived: archived.length, ideasArchived, rotated, decisions, dailies: dailies.length, handoffs, oversize, distil };
 }
 
 const distilReport = (d) => [d.created.length && `distil cards added: ${d.created.join(', ')}`, d.reopened.length && `reopened: ${d.reopened.join(', ')}`, d.closed.length && `closed (back within budget): ${d.closed.join(', ')}`, d.warnings.length && `distil warnings: ${d.warnings.join('; ')}`].filter(Boolean).map((x) => `; ${x}`).join('');
@@ -1147,7 +1155,7 @@ const distilReport = (d) => [d.created.length && `distil cards added: ${d.create
 function cmdIndex(env) {
   const { ctx } = workspaceCtx(env);
   const r = runIndex(env, ctx);
-  return out(env, r, `index: ${r.archived} cards archived, ${r.ideasArchived} ideas archived, ${r.rotated} logs rotated, ${r.decisions} decisions archived, ${r.dailies} dailies archived${r.hubsMoved ? `, ${r.hubsMoved} hubs moved to 20_Projects/<project>.md` : ''}${r.hubConflicts.length ? `; hub conflict: ${r.hubConflicts.join(', ')} (keep one of 20_Projects/<project>.md and 20_Projects/<project>/<project>.md)` : ''}${r.oversize.length ? `; oversize: ${r.oversize.map((o) => o.file).join(', ')}` : ''}${distilReport(r.distil)}`);
+  return out(env, r, `index: ${r.archived} cards archived, ${r.ideasArchived} ideas archived, ${r.rotated} logs rotated, ${r.decisions} decisions archived, ${r.dailies} dailies archived${r.handoffs ? `, ${r.handoffs} hand-offs archived` : ''}${r.hubsMoved ? `, ${r.hubsMoved} hubs moved to 20_Projects/<project>.md` : ''}${r.hubConflicts.length ? `; hub conflict: ${r.hubConflicts.join(', ')} (keep one of 20_Projects/<project>.md and 20_Projects/<project>/<project>.md)` : ''}${r.oversize.length ? `; oversize: ${r.oversize.map((o) => o.file).join(', ')}` : ''}${distilReport(r.distil)}`);
 }
 
 // Identity for one commit of this workspace; null = let git resolve it (global, or the host repo's own).
@@ -1525,7 +1533,7 @@ function cmdDistil(env, args) {
   noSwallowedFlag(env.flags);
   if (env.flags.reports) {
     if (file || args.length) throw new CliError(2, 'brain distil --reports takes no lesson');
-    const r = require('./lib/papers').toDistil(ctx, { project: str(env.flags.project) });
+    const r = require('./lib/papers').toDistil(ctx, { project: str(env.flags.project), targets: config.distilTargetsFor(env.cfg, ws).map((t) => t.name) });
     const lines = r.groups.flatMap((g) => [`${g.dest || 'no destination'}: ${g.lines.length}`, ...g.lines.map((l) => `- ${l.lesson} (${l.report})${l.there ? ` — already there: ${l.there}` : ''}`)]);
     if (r.groups.length) lines.push('write each where it belongs, then tick it: brain report mark "<report>" "<line>"');
     if (r.closable.length) lines.push(`nothing left to distil, can be closed: ${r.closable.join(', ')} — brain report mark "<report>"`);
@@ -1682,6 +1690,7 @@ const ERRORS = {
   'bad-sha': (e) => new CliError(2, `bad commit "${e.sha}": 7 to 40 hex characters`),
   'ambiguous-note': (e) => new CliError(2, `several notes have that name: ${e.files.join(', ')} — give the vault-relative path`),
   'card-only-flags': () => new CliError(2, '--commit and --reason are for tasks and issues; this card belongs to another kind of note'),
+  'list-name-taken': (e) => new CliError(2, `${e.file} is a note of its own, not this list: nothing written — rename it, or make a note in 10_Notes with type: ${e.kind} in its frontmatter and any name`),
   'questions-file-taken': (e) => new CliError(2, `${e.file} exists and is not a questions note: rename it, or add type: questions and to: <group> to its frontmatter`),
   'todo-not-found': (e) => new CliError(2, `--todo: no note named "${e.note}"`),
   'bad-stage': () => new CliError(2, 'bad stage: written | built | tested | live'),

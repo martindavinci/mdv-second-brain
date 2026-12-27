@@ -25,8 +25,19 @@ function fileOf(ctx, kind) {
   try {
     names = fs.readdirSync(dir).filter((f) => f.endsWith('.md'));
   } catch {}
-  const found = names.map((f) => path.join(dir, f)).find((f) => frontmatter.parse(fs.readFileSync(f, 'utf8')).data.type === kind);
-  return found || path.join(dir, `${KINDS[kind][ctx.lang] || KINDS[kind].en}.md`);
+  const typeOf = (f) => {
+    try {
+      return frontmatter.parse(fs.readFileSync(f, 'utf8')).data.type;
+    } catch {
+      return null;
+    }
+  };
+  const found = names.map((f) => path.join(dir, f)).find((f) => typeOf(f) === kind);
+  if (found) return found;
+  // a note of the user with that name is not the list
+  const other = require('./tasks').findNote(ctx.vault, KINDS[kind][ctx.lang] || KINDS[kind].en);
+  if (other) throw fail('list-name-taken', { file: other, kind });
+  return path.join(dir, `${KINDS[kind][ctx.lang] || KINDS[kind].en}.md`);
 }
 
 function parseLine(kind, raw) {
@@ -51,7 +62,13 @@ const lineOf = (kind, e) => `- ${e.open ? KINDS[kind].box : '[x] '}${e.date} —
 
 // Entries with their number (`n`): the position in the note, closed ones counted, so it never changes.
 function entries(ctx, kind) {
-  const file = fileOf(ctx, kind);
+  let file;
+  try {
+    file = fileOf(ctx, kind);
+  } catch (e) {
+    if (e.message !== 'list-name-taken') throw e;
+    return [];
+  }
   if (!fs.existsSync(file)) return [];
   let n = 0;
   return fs.readFileSync(file, 'utf8').split('\n').map((l, i) => ({ i, e: parseLine(kind, l) })).filter((x) => x.e).map(({ i, e }) => ({ n: ++n, i, file, ...e }));
@@ -96,7 +113,7 @@ function change(ctx, kind, query, fn) {
   const num = /^#?(\d+)$/.exec(String(query).trim());
   const q = oneLine(query).toLowerCase();
   let hits = num ? open.filter((e) => e.n === Number(num[1])) : [];
-  if (!hits.length) hits = open.filter((e) => e.text.toLowerCase().includes(q));
+  if (!num) hits = open.filter((e) => e.text.toLowerCase().includes(q));
   if (!hits.length) throw fail('no-entry', { query, open: open.map((e) => `#${e.n} ${e.text}`) });
   if (hits.length > 1) throw fail('ambiguous', { query, matches: hits.map((e) => `#${e.n} ${e.text}`) });
   const { i, file, n, ...e } = hits[0];

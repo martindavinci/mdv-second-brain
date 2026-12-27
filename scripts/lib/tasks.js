@@ -438,7 +438,9 @@ function addNote(ctx, { title, project, template }) {
   const plan = planNote(ctx, '', { title, project });
   const model = templates.own(ctx, template, { title: plan.title });
   const day = today(ctx);
-  const data = { type: 'note', ...model.data, ...(plan.title !== plan.name ? { title: plan.title } : {}), ...(project ? { project: `[[${projectName(project)}]]` } : {}), created: day, updated: day };
+  // a card, a hub or a list is made by its own command
+  const type = typeof model.type === 'string' && !(model.type in KINDS) && !['project', 'postmortem', 'report', 'handoff', 'rules', 'switches', 'questions'].includes(model.type) ? model.type : 'note';
+  const data = { type, ...model.data, ...(plan.title !== plan.name ? { title: plan.title } : {}), ...(project ? { project: `[[${projectName(project)}]]` } : {}), created: day, updated: day };
   fs.mkdirSync(path.dirname(plan.file), { recursive: true });
   fs.writeFileSync(plan.file, frontmatter.stringify(data, model.body), { flag: 'wx' });
   return plan;
@@ -706,6 +708,7 @@ function deleteItem(ctx, name) {
   removeCards(list, nameOf(file));
   saveBoards(list);
   const dest = moveToArchive(ctx, file);
+  require('./taken').drop(ctx.vault, file);
   afterWrite(ctx);
   return dest;
 }

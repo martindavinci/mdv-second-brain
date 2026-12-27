@@ -46,12 +46,13 @@ function sessionContext(env, ws, sid, cwd) {
     const ctx = { vault: v, boardFile: path.join(v, boardPathFor(cfg, ws)), lang };
     o.publicBoardLine = boardReminder(cfg, ws, ctx);
     o.handoffLine = require('./lib/papers').waitingLine(ctx, sid, o.project);
-    o.short = !env.cliConfig && !cfg.local && require('./lib/launcher').installed(env.cfgFile);
+    // Claude Code gives its commands the session's id; without it the short form would act for every session
+    o.short = env.host !== 'codex' && !env.cliConfig && !cfg.local && require('./lib/launcher').installed(env.cfgFile);
     const taken = require('./lib/taken');
     const heldCards = taken.byOthers(v, sid, now);
     const items = tasks.listItems(ctx, { status: 'in-progress' }).sort((a, b) => (b.project === o.project) - (a.project === o.project));
     o.inProgress = items.map((item, k) => {
-      const i = { ...item, session: heldCards.get(taken.keyOf(v, item.file)) };
+      const i = { ...item, session: heldCards.get(taken.keyOf(item.file)) };
       if (k >= 5) return i;
       const body = tasks.readNote(i.file).body;
       const sec = tasks.sectionOf(body, 'Status') || tasks.sectionOf(body, 'Stato') || '';

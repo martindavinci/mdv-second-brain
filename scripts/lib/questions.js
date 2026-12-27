@@ -152,7 +152,8 @@ function findLine(files, query) {
   const byNumber = num && numbered(files).find((h) => h.n === num[1]);
   if (byNumber) return byNumber;
   const hits = [];
-  for (const file of files) {
+  // a number nothing has is not a text to look for
+  for (const file of num ? [] : files) {
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     lines.forEach((l, i) => {
       const p = parseLine(l);
@@ -244,7 +245,8 @@ function readFilled(text, isQuestion = () => false) {
   for (const raw of String(text).split(/\r?\n/)) {
     const line = raw.trim();
     const item = /^\d+[.)]\s+(.*)$/.exec(raw);
-    if (item) item[1] = item[1].replace(MARK, '');
+    // the mark is the export's, unless the question itself starts like that
+    if (item && !isQuestion(item[1])) item[1] = item[1].replace(MARK, '');
     const heading = /^#{1,6}\s+(.*)$/.exec(raw);
     if (item && (!cur || !cur.labelled || isQuestion(item[1]))) {
       cur = { text: item[1].trim(), answer: [], section, labelled: false };

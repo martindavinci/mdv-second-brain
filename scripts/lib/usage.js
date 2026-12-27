@@ -108,7 +108,7 @@ const FLAGS = {
   'attention done': { usage: 'brain attention done <id> (a question was answered)', flags: {} },
   status: { usage: 'brain status', flags: {} },
   audit: { usage: 'brain audit (status notes with ❌ 🟡 ❓ or open TODOs, oldest first, with repo hints)', flags: { project: LIST.project, days: '<n> only notes not updated for n days', max: '<n> at most n notes (default 30)' } },
-  'report add': { usage: 'brain report add "<title>" (what a session did, with the lines still to distil)', flags: { ...TEXT, distil: '"<lesson>[ → <destination>]" a line to distil later (repeatable)', project: ADD.project, ...TEMPLATE } },
+  'report add': { usage: 'brain report add "<title>" (what a session did, with the lines still to distil)', flags: { ...TEXT, distil: '"<lesson>[ → <destination>]" a line to distil later (repeatable); the destination is a [[link]], a file, a note or a distil --target', project: ADD.project, ...TEMPLATE } },
   'report list': { usage: 'brain report list', flags: { undistilled: 'only the ones still to distil', project: LIST.project } },
   'report mark': { usage: 'brain report mark "<report>" ["<line>"] (ticks one line to distil, or all; with none left the report is distilled)', flags: {} },
   'hand-off add': { usage: 'brain hand-off add "<title>" (work left to another session, which sees it when it starts)', flags: { ...TEXT, to: '<who> free text', project: ADD.project, ...TEMPLATE } },

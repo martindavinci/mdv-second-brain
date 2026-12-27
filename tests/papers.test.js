@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { join, dirname } = require('node:path');
+const { join } = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { makeVault, read, write, io, ymd, daysAgo } = require('./helpers');
 const { main } = require('../scripts/brain');
@@ -295,7 +295,7 @@ test('launcher writes a short command that runs the newest installed version, an
   const r = await run('launcher', bin);
   assert.equal(r.code, 0, r.err);
   assert.ok(fs.existsSync(join(bin, 'brain')) && fs.existsSync(join(bin, 'brain.cmd')));
-  const js = join(dirname(m.cfgFile), 'launcher.js');
+  const js = join(bin, 'brain.launcher.js');
   let got;
   try {
     execFileSync(process.execPath, [js, 'status', 'a b'], { encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home } });

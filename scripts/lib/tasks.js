@@ -250,7 +250,7 @@ function restate(ctx, text, kind, status) {
   return text.slice(0, m.index) + m[1] + said + after;
 }
 
-function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo, template }) {
+function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo, template, touches }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
   const day = today(ctx);
   const model = template ? templates.own(ctx, template, { title }) : null;
@@ -264,6 +264,7 @@ function createNote(ctx, kind, { name, title = name, project, feature, status, l
   }
   if (project) data.project = `[[${projectName(project)}]]`;
   if (todo) data.todo = todo;
+  if (touches) Object.assign(data, { touches: touches.ids, touches_since: touches.since });
   Object.assign(data, { created: day, updated: day });
   let body = model ? model.body : templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
   if (status && status !== 'todo') body = restate(ctx, body, kind, status);
@@ -455,14 +456,14 @@ function todoLink(ctx, raw) {
   return `[[${nameOf(file)}#${heading}]]`;
 }
 
-function addItem(ctx, kind, { title, project, feature, status = 'todo', todo, template }) {
+function addItem(ctx, kind, { title, project, feature, status = 'todo', todo, template, touches }) {
   if (!ITEM_KINDS.includes(kind)) throw new Error('bad-kind');
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
   syncFromBoard(ctx);
   const { name, title: text, shortened } = planItem(ctx, kind, { title, project });
   const similar = similarItems(ctx, text);
   const link = todo ? todoLink(ctx, todo) : undefined;
-  const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link, template });
+  const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link, template, touches });
   const list = openBoards(ctx);
   board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardText(ctx, name, text) });
   saveBoards(list);

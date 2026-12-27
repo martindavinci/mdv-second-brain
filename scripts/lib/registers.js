@@ -11,7 +11,7 @@ const { ymd, parseYmd } = require('./names');
 
 const KINDS = {
   switches: { en: 'Switches', it: 'Interruttori', box: '[ ] ', fields: ['decides', 'kind', 'project', 'closed'] },
-  rules: { en: 'Rules', it: 'Regole', box: '', fields: ['check', 'checked', 'project', 'closed'] },
+  rules: { en: 'Rules', it: 'Regole', box: '', fields: ['check', 'link', 'checked', 'project', 'closed'] },
 };
 const DAYS = { switches: 14, rules: 90 };
 const LINE = /^- (?:\[( |x|X)\] )?(\d{4}-\d{2}-\d{2}) — (.*)$/;
@@ -133,7 +133,7 @@ function text(kind, e) {
   const head = `- #${e.n} ${e.date} — ${e.text}${e.project ? ` (${e.project})` : ''}`;
   const note = (v) => v.replace(/^\d{4}-\d{2}-\d{2}:? ?/, '') || v;
   if (kind === 'switches') return `${head}${e.kind ? ` [${e.kind}]` : ''}${e.decides ? ` — decides: ${e.decides}` : ''}${e.closed ? ` → ${note(e.closed)}` : ''}`;
-  return `${head}${e.checked ? ` — checked ${e.checked}` : ' — never checked'}${e.closed ? ` → ${note(e.closed)}` : ''}${e.check ? `\n  check: ${e.check}` : ''}`;
+  return `${head}${e.checked ? ` — checked ${e.checked}` : ' — never checked'}${e.closed ? ` → ${note(e.closed)}` : ''}${e.link ? `\n  connection: ${e.link}` : ''}${e.check ? `\n  check: ${e.check}` : ''}`;
 }
 
 module.exports = { DAYS, add, list, close, verify, text, since };

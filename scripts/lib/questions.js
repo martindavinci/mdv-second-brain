@@ -20,6 +20,7 @@ const WORDS = {
 const wordsOf = (lang) => WORDS[lang] || WORDS.en;
 const LINE = /^- \[( |x|X)\] (\d{4}-\d{2}-\d{2}) — (.*)$/;
 const PROJECT = ' · project: ';
+const ABOUT = ' · about: ';
 const TOPIC = ' · topic: ';
 const URGENT = ' · urgent';
 const ANSWER = ' · answer: ';
@@ -53,10 +54,10 @@ function touch(ctx, file, text) {
   if (ctx.sid) state.markCliWrite(ctx.vault, ctx.sid, ctx.now || new Date());
 }
 
-function add(ctx, { to, text, project, topic, urgent = false }) {
+function add(ctx, { to, text, project, topic, urgent = false, about: value }) {
   const group = String(to || '').trim();
   // the line's own markers never appear inside the question, so it always reads back whole
-  const q = oneLine(text).replace(/ · (?=(?:project|answer|status|topic): |urgent$)/g, ' - ');
+  const q = oneLine(text).replace(/ · (?=(?:project|answer|status|topic|about): |urgent$)/g, ' - ');
   const about = oneLine(topic).replace(/ · /g, ' - ');
   if (!group || !q) throw new Error('empty-question');
   return lock.withLock(ctx.vault, () => {
@@ -73,7 +74,7 @@ function add(ctx, { to, text, project, topic, urgent = false }) {
     const twin = open.find((x) => norm(x.text) === norm(q) && (x.project || '').toLowerCase() === (project || '').toLowerCase());
     if (twin) throw Object.assign(new Error('question-open'), { to: group, date: twin.date, text: twin.text });
     const similar = open.map((x) => ({ text: x.text, score: likeness(q, x.text) })).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 3).map((x) => x.text);
-    const line = lineOf({ open: true, date: day, text: q, urgent, topic: about, project });
+    const line = lineOf({ open: true, date: day, text: q, urgent, topic: about, about: value, project });
     const raw = fs.readFileSync(file, 'utf8');
     const nl = raw.includes('\r\n') ? '\r\n' : '\n';
     const body = raw.replace(/(\r?\n)*$/, '');
@@ -105,13 +106,14 @@ function parseLine(line) {
     answer = cut(ANSWER);
   }
   project = cut(PROJECT);
+  const about = cut(ABOUT);
   const topic = cut(TOPIC);
   const urgent = rest.endsWith(URGENT);
   if (urgent) rest = rest.slice(0, -URGENT.length);
-  return { open, date: m[2], text: rest, project, answer, status, ...(topic ? { topic } : {}), ...(urgent ? { urgent } : {}) };
+  return { open, date: m[2], text: rest, project, answer, status, ...(topic ? { topic } : {}), ...(about ? { about } : {}), ...(urgent ? { urgent } : {}) };
 }
 
-const lineOf = (q) => `- [${q.open ? ' ' : 'x'}] ${q.date} — ${q.text}${q.urgent ? URGENT : ''}${q.topic ? `${TOPIC}${q.topic}` : ''}${q.project ? `${PROJECT}${q.project}` : ''}${q.answer ? `${ANSWER}${q.answer}` : ''}${!q.open && q.status && q.status !== 'answered' ? `${STATUS}${q.status}` : ''}`;
+const lineOf = (q) => `- [${q.open ? ' ' : 'x'}] ${q.date} — ${q.text}${q.urgent ? URGENT : ''}${q.topic ? `${TOPIC}${q.topic}` : ''}${q.about ? `${ABOUT}${q.about}` : ''}${q.project ? `${PROJECT}${q.project}` : ''}${q.answer ? `${ANSWER}${q.answer}` : ''}${!q.open && q.status && q.status !== 'answered' ? `${STATUS}${q.status}` : ''}`;
 
 function parse(file) {
   return fs.readFileSync(file, 'utf8').split('\n').map(parseLine).filter(Boolean);
@@ -143,6 +145,8 @@ function list(ctx, { to, all = false, match, older } = {}) {
     .filter((q) => (all || q.open) && (!match || norm(`${q.text} ${q.topic || ''}`).includes(norm(match))) && (older === undefined || age(q) >= older));
 }
 
+// The question as it is exported: with the value it is about.
+const sent = (q) => `${plain(q.text)}${q.about ? ` (${q.about})` : ''}`;
 const norm = (s) => plain(String(s)).toLowerCase().replace(/\s+/g, ' ').trim();
 
 // The one question line containing the text: an open one first, else a closed one (to change its status).
@@ -178,7 +182,7 @@ function close(ctx, hit, { answer, status }) {
   const q = { ...hit.q, open: false, answer: a || hit.q.answer, status: status || (hit.q.open ? 'answered' : hit.q.status) };
   lines[hit.i] = lineOf(q) + cr;
   touch(ctx, hit.file, lines.join('\n'));
-  return { file: hit.file, line: lineOf(q), status: q.status };
+  return { file: hit.file, line: lineOf(q), status: q.status, project: q.project, ...(q.about ? { about: q.about } : {}) };
 }
 
 // Closes one question (answered by default), or changes the status or answer of a closed one.
@@ -202,7 +206,7 @@ function exportText(ctx, { to }) {
   }
   const out = [`# ${w.for} ${open[0].to} — ${ymd(ctx.now || new Date())}`, ''];
   const first = (a, b) => !a.some((q) => q.urgent) - !b.some((q) => q.urgent);
-  const lines = (qs) => [...qs].sort((a, b) => !a.urgent - !b.urgent).flatMap((q, i) => [`${i + 1}. ${q.urgent ? `[${w.urgent}] ` : ''}${plain(q.text)}`, `   ${w.answer}:`]);
+  const lines = (qs) => [...qs].sort((a, b) => !a.urgent - !b.urgent).flatMap((q, i) => [`${i + 1}. ${q.urgent ? `[${w.urgent}] ` : ''}${sent(q)}`, `   ${w.answer}:`]);
   for (const [k, qs] of [...groups].sort((a, b) => first(a[1], b[1]))) {
     out.push(`## ${k}`, '');
     if (!qs.some((q) => q.topic)) {
@@ -270,7 +274,7 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
   if (!files.length) throw Object.assign(new Error('no-questions'), { to });
   const res = { answered: [], open: [], unmatched: [], already: [] };
   const run = () => {
-    const known = new Set(files.flatMap((f) => parse(f).map((q) => norm(q.text))));
+    const known = new Set(files.flatMap((f) => parse(f).map((q) => norm(sent(q)))));
     const general = new Set(Object.values(WORDS).map((w) => w.general.toLowerCase()));
     for (const it of readFilled(text, (t) => known.has(norm(t)))) {
       const want = norm(it.text);
@@ -279,7 +283,7 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
       for (const file of files) {
         fs.readFileSync(file, 'utf8').split('\n').forEach((l, i) => {
           const p = parseLine(l);
-          if (p && norm(p.text) === want) hits.push({ file, i, q: p });
+          if (p && (norm(sent(p)) === want || norm(p.text) === want)) hits.push({ file, i, q: p });
         });
       }
       // an open one under the same project heading first

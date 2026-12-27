@@ -21,12 +21,13 @@ const ADD = {
 };
 const TEMPLATE = { template: '<name> start from this note of the vault template folder (Obsidian\'s own setting, else 80_Assets/Templates)' };
 const TEXT = { text: '<markdown>', 'text-file': '<path> the text from a file (long or multi-line text)' };
+const TOUCHES = { touches: '<node> of the project graph this work changes (repeatable): what changed in it goes in the Log when the card is done' };
 const COMMIT = { commit: '<sha> a commit of this work (repeatable): frontmatter commits + a Log line' };
 const LIST = { status: '<status> only this status', project: '<project> only this project', blocked: 'only blocked items' };
 const SHOW = { section: '<heading> only this section', 'max-chars': '<n> cut the text at n characters' };
 
 const item = (kind) => ({
-  [`${kind} add`]: { usage: `brain ${kind} add "<title>"`, flags: { ...ADD, ...TEMPLATE } },
+  [`${kind} add`]: { usage: `brain ${kind} add "<title>"`, flags: { ...ADD, ...TEMPLATE, ...TOUCHES } },
   [`${kind} take`]: { usage: `brain ${kind} take "<name>" (this session works on it, and the others see it; moves it to in-progress)`, flags: { force: 'also when another live session has it (only when the user says so)' } },
   [`${kind} list`]: { usage: `brain ${kind} list`, flags: LIST },
   [`${kind} show`]: { usage: `brain ${kind} show "<name>"`, flags: SHOW },
@@ -117,13 +118,21 @@ const FLAGS = {
   'switch add': { usage: 'brain switch add "<what>" (ready but still off, or a value that is only a placeholder)', flags: { decides: '<who> who turns it on', placeholder: 'a value to replace before a release: brain check counts them', project: ADD.project } },
   'switch list': { usage: 'brain switch list', flags: { all: 'the closed ones too', placeholders: 'only placeholders', project: LIST.project } },
   'switch done': { usage: 'brain switch done <number or text> (it is on, or replaced)', flags: { note: '<text>' } },
-  'rule add': { usage: 'brain rule add "<what must stay true>"', flags: { check: '<command or steps> how to see it; the brain never runs it', project: ADD.project } },
+  'rule add': { usage: 'brain rule add "<what must stay true>"', flags: { check: '<command or steps> how to see it; the brain never runs it', link: '"<node> -> <node>" a connection of the project graph that must stay: brain check fails without it', project: ADD.project } },
   'rule list': { usage: 'brain rule list', flags: { due: 'only the ones nobody checked for 90 days', all: 'the retired ones too', project: LIST.project } },
   'rule verify': { usage: 'brain rule verify <number or text> --proof "<what shows it>"', flags: { proof: '<text> what you saw' } },
   'rule done': { usage: 'brain rule done <number or text> (it does not hold any more)', flags: { note: '<text> why' } },
+  'graph setup': { usage: 'brain graph setup --reader "<command>" (alone: the settings; the command is run by build in the folder and prints { nodes, edges } as JSON; only when the user asks)', flags: { reader: '<command>', dir: '<folder> where it runs (default: the repo of the cwd)', start: '<id or kind> what is there from the beginning (repeatable; none empties it)', 'all-of': '<kind> nodes that need all their inputs, not one (repeatable)', end: '<id or kind> what nobody has to ask for (repeatable)', remove: 'forget the settings', project: ADD.project } },
+  'graph build': { usage: 'brain graph build (reads the project again; the builds before are kept to compare)', flags: { project: ADD.project } },
+  'graph why': { usage: 'brain graph why "<node>" (what it comes from and what asks for it, with file and line)', flags: { project: ADD.project } },
+  'graph path': { usage: 'brain graph path "<node>" "<node>" (the shortest way)', flags: { project: ADD.project } },
+  'graph holes': { usage: 'brain graph holes (asked for but never reachable; reachable but of no use)', flags: { project: ADD.project } },
+  'graph diff': { usage: 'brain graph diff [<commit>] (against the build before, or the one made at that commit)', flags: { project: ADD.project } },
+  'graph near': { usage: 'brain graph near "<node>" (its neighbourhood, as Mermaid)', flags: { depth: '<n> how far (default 1, at most 5)', project: ADD.project } },
+  'graph page': { usage: 'brain graph page (one HTML file to search it)', flags: { out: '<file or folder> (default .brain/graph-<project>.html in the vault)', project: ADD.project } },
   sessions: { usage: 'brain sessions (who works on what: cards taken or written, since when, last sign of life)', flags: { all: 'also the sessions silent for over a day' } },
   launcher: { usage: 'brain launcher [<folder of your PATH>] (a short `brain` command that survives updates; only when the user asks)', flags: { remove: 'take it away' } },
-  'question add': { usage: 'brain question add "<question>" --to <group> (for another team or person, not for the user)', flags: { to: '<group> who answers it', topic: '<text> groups it in the export', urgent: 'first in the export', project: ADD.project } },
+  'question add': { usage: 'brain question add "<question>" --to <group> (for another team or person, not for the user)', flags: { to: '<group> who answers it', topic: '<text> groups it in the export', urgent: 'first in the export', about: '<node id>.<value> of the project graph: kept with its value now, and compared later', project: ADD.project } },
   'question list': { usage: 'brain question list', flags: { to: '<group> only this group', all: 'closed questions too, with their status', match: '<text> only the ones with it', older: '<days> only the ones open for that long' } },
   'question export': { usage: 'brain question export --to <group> (markdown to send, no vault links)', flags: { to: '<group>', out: '<file|folder/> write it to this file; a folder gets a new dated file each time' } },
   'question import': { usage: 'brain question import <filled export> --to <group> (answers back into the questions note)', flags: { to: '<group>', 'dry-run': 'print what would change' } },

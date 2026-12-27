@@ -46,6 +46,8 @@ function sessionContext(env, ws, sid, cwd) {
     const ctx = { vault: v, boardFile: path.join(v, boardPathFor(cfg, ws)), lang };
     o.publicBoardLine = boardReminder(cfg, ws, ctx);
     o.handoffLine = require('./lib/papers').waitingLine(ctx, sid, o.project);
+    const [lastGraph] = o.project && ((cfg.workspaces[ws].graphs || {})[o.project]) ? require('./lib/graph').builds(v, o.project) : [];
+    if (lastGraph) o.graphLine = `dependency graph (read ${require('./lib/names').ymd(new Date(lastGraph.at))}): \`graph why "<node>"\` before you change something, \`graph build\` then \`graph diff\` after`;
     // Claude Code gives its commands the session's id; without it the short form would act for every session
     o.short = env.host !== 'codex' && !env.cliConfig && !cfg.local && require('./lib/launcher').installed(env.cfgFile);
     const taken = require('./lib/taken');

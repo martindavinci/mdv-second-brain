@@ -163,6 +163,39 @@ function moveReport(r, status) {
   return lines.join('\n');
 }
 
+// --touches: the nodes of the project's graph a card changes, with the build they are compared with once it is done.
+function touchesOf(ctx, project, queries) {
+  if (!queries.length) return undefined;
+  if (!project) throw new CliError(2, '--touches needs a project (--project <p>)');
+  const graph = require('./lib/graph');
+  const { build, graph: g } = graph.latest(ctx.vault, projectName(project));
+  return { ids: queries.map((q) => graph.find(g, q).id), since: build.id };
+}
+
+// When a card that touches nodes is done: what changed in them since it was made goes in its Log.
+function touchedLog(env, ctx, file) {
+  const note = tasks.readNote(file);
+  const ids = [].concat(note.data.touches || []).map(String).filter(Boolean);
+  const project = tasks.projectOfNote(file, note.data);
+  const settings = ids.length && project && graphSettings(env, ctx.ws, projectName(project));
+  if (!settings) return null;
+  const graph = require('./lib/graph');
+  const p = projectName(project);
+  try {
+    const { build, graph: now } = graph.latest(ctx.vault, p);
+    if (build.id === String(note.data.touches_since)) return `graph: nothing read since this card was made; brain graph build --project ${p}, then brain graph diff`;
+    const kept = graph.builds(ctx.vault, p);
+    const base = kept.find((b) => b.id === String(note.data.touches_since)) || kept[kept.length - 1];
+    const lines = graph.diffLines(graph.diff(graph.load(ctx.vault, p, base.id), now, settings, { only: ids }));
+    const text = lines.length ? `${lines.slice(0, 10).join('; ')}${lines.length > 10 ? `; +${lines.length - 10} more` : ''}` : `no change to ${ids.join(', ')}`;
+    require('./lib/notes').append(ctx, rel(ctx, file), { section: 'Log', text: `- ${tasks.today(ctx)} — graph: ${text}` });
+    return `graph: ${text}`;
+  } catch (e) {
+    // the card is done all the same
+    return `graph: not compared (${e.message})`;
+  }
+}
+
 function cmdItems(env, kind, sub, args) {
   const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
@@ -182,7 +215,7 @@ function cmdItems(env, kind, sub, args) {
       }
       const r = kind === 'feature'
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
-        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo), template: str(flags.template) });
+        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo), template: str(flags.template), touches: touchesOf(ctx, project, list(flags.touches)) });
       const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (${r.shortened ? 'shortened to fit a file name; ' : ''}title kept: ${r.title})` : '';
       const similar = r.similar && r.similar.length ? `\nsimilar: ${r.similar.map((s) => `"${s.name}" [${s.status}]`).join(', ')} — if it is the same work, keep one: brain ${kind} discard "${r.name}" --reason "double"` : '';
       const warning = routingWarning(env, ws);
@@ -205,9 +238,10 @@ function cmdItems(env, kind, sub, args) {
       if ([].concat(flags.commit === undefined ? [] : flags.commit).some((c) => typeof c !== 'string' || !c)) throw new CliError(2, '--commit needs a sha');
       if (flags.reason === true) throw new CliError(2, '--reason needs a text');
       const r = tasks.moveItem(ctx, itemName(), status, { commits: list(flags.commit), reason: str(flags.reason) });
+      const graphLog = status === 'completed' && !r.already ? touchedLog(env, ctx, r.file) : null;
       const held = status === 'in-progress' ? null : require('./lib/taken').drop(ctx.vault, r.file, env.now || new Date());
       const other = held && held.live && held.session !== ctx.sid ? require('./lib/daily').sid8(held.session) : null;
-      return out(env, { ...r, ...(other ? { takenBy: other } : {}) }, `${moveReport(r, status)}${other ? `\nit was taken by session ${other}: tell the user, that session may still be on it` : ''}`);
+      return out(env, { ...r, ...(other ? { takenBy: other } : {}) }, `${moveReport(r, status)}${graphLog ? `\n${graphLog}` : ''}${other ? `\nit was taken by session ${other}: tell the user, that session may still be on it` : ''}`);
     }
     case 'take': {
       if (!ctx.sid) throw new CliError(2, `${kind} take needs --session <id>`);
@@ -794,7 +828,22 @@ function cmdCheck(env, args) {
   const reg = require('./lib/registers');
   const placeholders = reg.list(ctx, 'switches', { project: want ? projectName(want) : undefined, placeholders: true });
   if (placeholders.length) lines.push(`placeholders still open: ${placeholders.length} — ${placeholders.map((e) => e.text).join('; ')} (before a release: brain switch done <n>, once the real value is in)`);
-  const value = { placeholders, projects, failed: projects.reduce((n, p) => n + p.results.reduce((m, r) => m + r.failed.length + (r.missing ? 1 : 0), 0), 0) };
+  // rules tied to a connection of the graph, as it was read last
+  const broken = [];
+  for (const p of Object.keys(env.cfg.workspaces[ws].graphs || {})) {
+    if (want && projectName(want).toLowerCase() !== p.toLowerCase()) continue;
+    try {
+      const graph = require('./lib/graph');
+      const { build, graph: g } = graph.latest(ctx.vault, p);
+      for (const r of graph.brokenRules(ctx, p, g)) {
+        broken.push({ project: p, ...r });
+        lines.push(`✗ rule: ${r.text} — no connection ${r.link} (${p}, read ${build.at.slice(0, 10)})`);
+      }
+    } catch (e) {
+      if (e.message !== 'no-graph') throw e;
+    }
+  }
+  const value = { placeholders, broken, projects, failed: broken.length + projects.reduce((n, p) => n + p.results.reduce((m, r) => m + r.failed.length + (r.missing ? 1 : 0), 0), 0) };
   return out(env, value, lines.join('\n') || (want ? `no playbooks linked or suggested for ${projectName(want)}` : 'no project links a playbook — a playbook is a note in 10_Notes/ (type: playbook) with check lines that are read on the files of a project (TOOLS.md of the vault has their form); to start: write one, then brain project playbook <project> "<playbook>"'));
 }
 
@@ -857,6 +906,12 @@ function cmdHandoff(env, sub, args) {
   }
 }
 
+function ruleLink(ctx, project, text) {
+  if (!project) throw new CliError(2, '--link needs a project (--project <p>)');
+  const graph = require('./lib/graph');
+  return graph.parseLink(graph.latest(ctx.vault, projectName(project)).graph, text);
+}
+
 // Switches (ready but off, or a placeholder) and rules (what must stay true): lines of two notes in 10_Notes.
 function cmdRegister(env, kind, sub, args) {
   const reg = require('./lib/registers');
@@ -868,7 +923,7 @@ function cmdRegister(env, kind, sub, args) {
   switch (sub) {
     case 'add': {
       const project = cwdProject(env, ws);
-      const fields = kind === 'switches' ? { decides: str(flags.decides), kind: flags.placeholder ? 'placeholder' : undefined, project } : { check: str(flags.check), project };
+      const fields = kind === 'switches' ? { decides: str(flags.decides), kind: flags.placeholder ? 'placeholder' : undefined, project } : { check: str(flags.check), link: str(flags.link) && ruleLink(ctx, project, str(flags.link)), project };
       const r = reg.add(ctx, kind, requireArg(words, one), fields);
       return out(env, r, `${one} #${r.n} added → ${rel(ctx, r.file)}`);
     }
@@ -886,6 +941,128 @@ function cmdRegister(env, kind, sub, args) {
       const r = reg.close(ctx, kind, requireArg(words, `${one} number or text`), str(flags.note));
       return out(env, r, `closed: ${r.line}`);
     }
+  }
+}
+
+// `workspaces.<name>.graphs.<project>`: { reader, dir, start, all, end }
+const graphSettings = (env, ws, project) => ((env.cfg.workspaces[ws] || {}).graphs || {})[project] || null;
+
+function graphSetup(env, ws, project) {
+  const { flags, cfg } = env;
+  const graphs = cfg.workspaces[ws].graphs || {};
+  const old = graphs[project];
+  const say = (s) => `graph of ${project}\nreader: ${s.reader}\nfolder: ${s.dir}\nstart: ${s.start.join(', ') || 'none'}\nneeds everything: ${s.all.join(', ') || 'none'}\nend: ${s.end.join(', ') || 'none'}`;
+  const given = ['reader', 'dir', 'start', 'all-of', 'end'].some((k) => k in flags);
+  if (!flags.remove && !given) return old ? out(env, old, say(old)) : noReader(project);
+  if (flags.remove) delete graphs[project];
+  else {
+    const pick = (k, was) => (k in flags ? list(flags[k]).filter((x) => x !== 'none') : was || []);
+    const dir = str(flags.dir) ? path.resolve(env.cwd, str(flags.dir)) : (old && old.dir) || require('./lib/lessons').repoOf(env.cwd) || env.cwd;
+    const reader = str(flags.reader) || (old && old.reader);
+    if (!reader) noReader(project);
+    graphs[project] = { reader, dir, start: pick('start', old && old.start), all: pick('all-of', old && old.all), end: pick('end', old && old.end) };
+  }
+  cfg.workspaces[ws].graphs = graphs;
+  config.saveConfig(cfg, env.cfgFile);
+  return out(env, graphs[project] || {}, flags.remove ? `graph of ${project}: settings removed` : `${say(graphs[project])}\nnow: brain graph build`);
+}
+
+function noReader(project) {
+  throw new CliError(2, `no graph reader for ${project}: brain graph setup --reader "<command that prints the graph as JSON>" --start <id or kind>`);
+}
+
+// The dependency graph of a project: what gives what, what asks for it.
+function cmdGraph(env, sub, args) {
+  const graph = require('./lib/graph');
+  const { name: ws, ctx } = workspaceCtx(env);
+  const { flags } = env;
+  const raw = cwdProject(env, ws);
+  if (!raw) throw new CliError(2, 'which project? --project <p>');
+  const project = projectName(raw);
+  if (sub === 'setup') return graphSetup(env, ws, project);
+  const settings = graphSettings(env, ws, project) || noReader(project);
+  const now = env.now || new Date();
+  const many = (xs, f, max = 30) => [...xs.slice(0, max).map(f), ...(xs.length > max ? [`+${xs.length - max} more (--json has them all)`] : [])];
+  const title = (n) => `${graph.label(n)} [${n.kind}]`;
+  if (sub === 'build') {
+    const { build, graph: g, same, commit } = graph.build(ctx.vault, project, settings, now);
+    const kinds = new Map();
+    for (const n of g.nodes) if (!n.missing) kinds.set(n.kind, (kinds.get(n.kind) || 0) + 1);
+    const missing = g.nodes.filter((n) => n.missing);
+    const broken = graph.brokenRules(ctx, project, g);
+    const lines = [`${project}: ${build.nodes} nodes, ${build.edges} connections${commit ? ` (commit ${commit.slice(0, 7)}${build.dirty ? ' and changes not committed' : ''})` : ''}${same ? ', as before' : ''}`];
+    lines.push([...kinds].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20).map(([k, n]) => `${k} ${n}`).join(' · '));
+    if (missing.length) lines.push(`named but not defined: ${missing.length} — ${missing.slice(0, 10).map((n) => n.id).join(', ')}${missing.length > 10 ? ', …' : ''}`);
+    if (broken.length) lines.push(`rules broken: ${broken.length} — ${broken.map((r) => `${r.text} (no connection ${r.link})`).join('; ')}`);
+    return out(env, { ...build, missing: missing.map((n) => n.id), broken }, lines.filter(Boolean).join('\n'));
+  }
+  const { build, graph: g } = graph.latest(ctx.vault, project);
+  const names = new Map(g.nodes.map((n) => [n.id, n]));
+  const node = (i, what = 'node') => graph.find(g, requireArg(args[i], what));
+  switch (sub) {
+    case 'why': {
+      const n = graph.find(g, requireArg(args.join(' '), 'node'));
+      const { sure, maybe } = graph.reachable(g, settings);
+      const state = sure.has(n.id) ? 'reachable' : maybe.has(n.id) ? 'reachable only by a guessed connection' : 'not reachable';
+      const from = g.edges.filter((e) => e.to === n.id);
+      const to = g.edges.filter((e) => e.from === n.id);
+      const values = Object.entries(n).filter(([k]) => !['id', 'kind', 'name', 'file', 'line', 'missing'].includes(k)).map(([k, v]) => `  ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`);
+      const edge = (e, end) => `- ${title(names.get(e[end]))} ${e.rel}${e.chance !== undefined ? `, chance ${e.chance}` : ''}${e.count !== undefined ? `, count ${e.count}` : ''}${graph.on(e) ? '' : ', off'}${e.sure === false ? ', guessed' : ''}${graph.place(e) ? ` — ${graph.place(e)}` : ''}`;
+      const head = `${title(n)}${graph.place(n) ? ` — ${graph.place(n)}` : ''} — ${n.missing ? 'named but not defined' : state}`;
+      return out(env, { node: n, state, from, to }, [head, ...values, `from: ${from.length}`, ...many(from, (e) => edge(e, 'from')), `to: ${to.length}`, ...many(to, (e) => edge(e, 'to'))].join('\n'));
+    }
+    case 'path': {
+      const [a, b] = [node(0, 'first node'), node(1, 'second node')];
+      const way = graph.shortest(g, a.id, b.id);
+      return out(env, { path: way }, way ? [graph.label(a), ...way.flatMap((e) => [e.rel, graph.label(names.get(e.to))])].join(' → ') : `no way from ${graph.label(a)} to ${graph.label(b)}`);
+    }
+    case 'holes': {
+      const h = graph.holes(g, settings);
+      const block = (t, xs, f = (n) => `- ${title(n)}`) => (xs.length ? [`${t}: ${xs.length}`, ...many(xs, f)] : []);
+      const lines = [
+        ...block('asked for, never reachable', h.unreachable, (n) => `- ${title(n)} — asked for by ${n.asks.slice(0, 3).map((id) => graph.label(names.get(id))).join(', ')}${n.asks.length > 3 ? `, +${n.asks.length - 3}` : ''}`),
+        ...block('an end nobody can reach', h.ends),
+        ...block('reachable only by a guessed connection (look before calling it a hole)', h.doubtful),
+        ...block('reachable, of no use', h.useless),
+      ];
+      if (!settings.start.length && !g.nodes.some((n) => n.start === true)) lines.unshift('no start node is set, so nothing is reachable: brain graph setup --start <id or kind>');
+      return out(env, h, lines.join('\n') || 'no holes');
+    }
+    case 'diff': {
+      const old = graph.earlier(ctx.vault, project, args[0]);
+      const d = graph.diff(old.graph, g, settings);
+      const lines = graph.diffLines(d);
+      return out(env, { from: old.build, to: build, ...d }, lines.length ? many(lines, (l) => l, 200).join('\n') : 'no change');
+    }
+    case 'near': {
+      const n = graph.find(g, requireArg(args.join(' '), 'node'));
+      const depth = Number(str(flags.depth) || 1);
+      if (!(Number.isInteger(depth) && depth >= 1 && depth <= 5)) throw new CliError(2, 'bad --depth: from 1 to 5');
+      const part = graph.near(g, n.id, depth);
+      if (part.nodes.length > 150 && !flags.json) throw new CliError(2, `${part.nodes.length} nodes are too many for a drawing: a smaller --depth, or brain graph page`);
+      return out(env, part, graph.mermaid(part, n.id));
+    }
+    default: {
+      const target = str(flags.out);
+      let file = target ? path.resolve(env.cwd, target) : path.join(ctx.vault, '.brain', `graph-${project}.html`);
+      if (target && (/[\\/]$/.test(target) || (fs.existsSync(file) && fs.statSync(file).isDirectory()))) file = path.join(file, `graph-${project}.html`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, require('./lib/graphpage').page({ project, graph: g, reach: graph.reachable(g, settings), built: `${require('./lib/names').ymd(new Date(build.at))}${build.commits.length ? ` (${build.commits[build.commits.length - 1].slice(0, 7)})` : ''}`, lang: ctx.lang }));
+      return out(env, { file }, `written: ${file}`);
+    }
+  }
+}
+
+// What a question is about, now: ", now <value>" when it is not the one it was asked with.
+function aboutNow(ctx, q) {
+  if (!q.about || !q.project) return null;
+  const [key, was] = [q.about.slice(0, q.about.lastIndexOf(' = ')), q.about.slice(q.about.lastIndexOf(' = ') + 3)];
+  try {
+    const graph = require('./lib/graph');
+    const now = graph.valueOf(graph.latest(ctx.vault, projectName(q.project)).graph, key);
+    return now === was ? null : { key, was, now: now === undefined ? 'gone' : now };
+  } catch {
+    return null;
   }
 }
 
@@ -1000,6 +1177,15 @@ function cmdRecap(env) {
   return out(env, r, recap.text(r, max > 0 ? max : 6000));
 }
 
+// "<node>.<value>" with what it is now, for a question about it.
+function aboutValue(ctx, project, about) {
+  if (!project) throw new CliError(2, '--about needs a project (--project <p>)');
+  const graph = require('./lib/graph');
+  const now = graph.valueOf(graph.latest(ctx.vault, projectName(project)).graph, about);
+  if (now === undefined) throw new CliError(2, `--about: no value ${about} in the graph of ${projectName(project)} (<node id>.<value>)`);
+  return `${about} = ${now.replace(/\s+/g, ' ').replace(/ · /g, ' - ')}`;
+}
+
 // Questions for another group: queued while working, exported as markdown to send.
 function cmdQuestion(env, sub, args) {
   const questions = require('./lib/questions');
@@ -1009,7 +1195,7 @@ function cmdQuestion(env, sub, args) {
   const to = () => requireArg(str(flags.to), '--to <group>');
   switch (sub) {
     case 'add': {
-      const r = questions.add(ctx, { to: to(), text: requireArg(args.join(' '), 'question'), project: cwdProject(env, ws), topic: str(flags.topic), urgent: !!flags.urgent });
+      const r = questions.add(ctx, { to: to(), text: requireArg(args.join(' '), 'question'), project: cwdProject(env, ws), topic: str(flags.topic), urgent: !!flags.urgent, about: str(flags.about) && aboutValue(ctx, cwdProject(env, ws), str(flags.about)) });
       return out(env, r, `question #${r.n} for ${r.to} queued → ${rel(ctx, r.file)}${r.similar.length ? `\nsimilar: ${r.similar.map((t) => `"${t}"`).join(', ')}` : ''}`);
     }
     case 'list': {
@@ -1019,7 +1205,7 @@ function cmdQuestion(env, sub, args) {
       const all = questions.list(ctx, { to: str(flags.to), all: withClosed, match: str(flags.match), older });
       if (!all.length) return out(env, all, flags.match || flags.older ? 'no question like that' : withClosed ? 'no questions' : 'no open questions');
       const groups = [...new Set(all.map((q) => q.to))];
-      const show = (q) => `- #${q.n} ${q.date} — ${q.urgent ? '[urgent] ' : ''}${q.text}${q.topic ? ` [${q.topic}]` : ''}${q.project ? ` (${q.project})` : ''}${q.answer ? ` → ${q.answer}` : ''}${!q.open && q.status !== 'answered' ? ` [${q.status}]` : ''}`;
+      const show = (q) => `- #${q.n} ${q.date} — ${q.urgent ? '[urgent] ' : ''}${q.text}${q.topic ? ` [${q.topic}]` : ''}${q.about ? ` (${q.about}${aboutNow(ctx, q) ? `, now ${aboutNow(ctx, q).now}` : ''})` : ''}${q.project ? ` (${q.project})` : ''}${q.answer ? ` → ${q.answer}` : ''}${!q.open && q.status !== 'answered' ? ` [${q.status}]` : ''}`;
       return out(env, all, groups.flatMap((g) => {
         const qs = all.filter((q) => q.to === g);
         const open = qs.filter((q) => q.open).length;
@@ -1055,7 +1241,8 @@ function cmdQuestion(env, sub, args) {
     }
     case 'done': {
       const r = questions.done(ctx, { to: to(), query: requireArg(args.join(' '), 'question number or text'), answer: str(flags.answer), status: str(flags.status) });
-      return out(env, r, `${r.status}: ${r.line}`);
+      const v = aboutNow(ctx, r);
+      return out(env, r, `${r.status}: ${r.line}${v ? `\n${v.key} was ${v.was}, now ${v.now}` : ''}`);
     }
     default:
       throw new CliError(2, `unknown question command: ${sub}`);
@@ -1672,6 +1859,13 @@ function notWritable(e) {
 }
 
 const ERRORS = {
+  'no-graph': (e) => new CliError(2, `no graph built for ${e.project}: brain graph build --project ${e.project}`),
+  'no-earlier-graph': (e) => new CliError(2, `nothing to compare with${e.ref ? ` at ${e.ref}` : ': only one build is kept'}${e.commits.length ? `; builds of commits: ${e.commits.join(', ')}` : ''}`),
+  'graph-reader': (e) => new CliError(2, `the graph reader failed: ${e.why}`),
+  'graph-format': (e) => new CliError(2, `the graph reader did not print a graph: ${e.why}`),
+  'no-node': (e) => new CliError(2, `no node "${e.query}"${e.near.length ? ` — the closest: ${e.near.join(', ')}` : ''}`),
+  'many-nodes': (e) => new CliError(2, `several nodes match "${e.query}": ${e.nodes.join(', ')}${e.more ? `, +${e.more}` : ''}`),
+  'bad-link': (e) => new CliError(2, `bad --link "${e.text}": "<node> -> <node>"`),
   'no-paper': (e) => new CliError(2, `no ${e.kind} named "${e.name}"${e.names.length ? `; waiting: ${e.names.join(', ')}` : ''}`),
   'card-taken': (e, now) => new CliError(9, `taken by session ${require('./lib/daily').sid8(e.session)} since ${hhmmOf(e.since, now)}, last sign of life ${hhmmOf(e.seen, now)} — pick another card, or ask the user (--force takes it anyway)`),
   'no-template': (e) => new CliError(2, `no template "${e.name}"${e.dir ? ` in ${e.dir}/` : ' (the template folder set in Obsidian is outside the vault)'}${e.names.length ? `; there: ${e.names.join(', ')}` : ''}`),
@@ -1728,7 +1922,7 @@ const ERRORS = {
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|board|note|question|report|hand-off|switch|rule|sessions|launcher|audit|claim|release|claims|step|timeline|distil|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|board|note|question|report|hand-off|switch|rule|graph|sessions|launcher|audit|claim|release|claims|step|timeline|distil|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -1848,6 +2042,9 @@ async function main(argv, io = {}) {
       case 'switch':
       case 'rule':
         locked(env, () => cmdRegister(env, cmd === 'rule' ? 'rules' : 'switches', sub, rest));
+        break;
+      case 'graph':
+        cmdGraph(env, sub, rest);
         break;
       case 'sessions':
         cmdSessions(env);

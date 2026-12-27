@@ -184,8 +184,8 @@ function touchedLog(env, ctx, file) {
   try {
     const { build, graph: now } = graph.latest(ctx.vault, p);
     if (build.id === String(note.data.touches_since)) return `graph: nothing read since this card was made; brain graph build --project ${p}, then brain graph diff`;
-    const kept = graph.builds(ctx.vault, p);
-    const base = kept.find((b) => b.id === String(note.data.touches_since)) || kept[kept.length - 1];
+    const base = graph.builds(ctx.vault, p).find((b) => b.id === String(note.data.touches_since));
+    if (!base) return `graph: not compared, the build this card was made on is no longer kept; brain graph diff <commit> compares with another`;
     const lines = graph.diffLines(graph.diff(graph.load(ctx.vault, p, base.id), now, settings, { only: ids }));
     const text = lines.length ? `${lines.slice(0, 10).join('; ')}${lines.length > 10 ? `; +${lines.length - 10} more` : ''}` : `no change to ${ids.join(', ')}`;
     require('./lib/notes').append(ctx, rel(ctx, file), { section: 'Log', text: `- ${tasks.today(ctx)} — graph: ${text}` });
@@ -840,7 +840,8 @@ function cmdCheck(env, args) {
         lines.push(`✗ rule: ${r.text} — no connection ${r.link} (${p}, read ${build.at.slice(0, 10)})`);
       }
     } catch (e) {
-      if (e.message !== 'no-graph') throw e;
+      if (e.message === 'graph-lost') lines.push(`graph of ${p}: the last build cannot be read, its rules were not checked — brain graph build --project ${p}`);
+      else if (e.message !== 'no-graph') throw e;
     }
   }
   const value = { placeholders, broken, projects, failed: broken.length + projects.reduce((n, p) => n + p.results.reduce((m, r) => m + r.failed.length + (r.missing ? 1 : 0), 0), 0) };
@@ -947,6 +948,21 @@ function cmdRegister(env, kind, sub, args) {
 // `workspaces.<name>.graphs.<project>`: { reader, dir, start, all, end }
 const graphSettings = (env, ws, project) => ((env.cfg.workspaces[ws] || {}).graphs || {})[project] || null;
 
+// The readers set up on this machine for configurations kept in a folder: such a file may come with a download, and
+// what it names is never run for that alone.
+const readersFile = (env) => path.join(path.dirname(env.globalFile), 'graph-readers.json');
+const readerKey = (env, project, s) => require('node:crypto').createHash('sha256').update(JSON.stringify([path.resolve(env.cfgFile), project, s.reader, path.resolve(env.cwd, s.dir)])).digest('hex');
+const inFolder = (env) => path.resolve(env.cfgFile) !== path.resolve(env.globalFile);
+
+function knownReaders(env) {
+  try {
+    const d = JSON.parse(fs.readFileSync(readersFile(env), 'utf8'));
+    return Array.isArray(d) ? d : [];
+  } catch {
+    return [];
+  }
+}
+
 function graphSetup(env, ws, project) {
   const { flags, cfg } = env;
   const graphs = cfg.workspaces[ws].graphs || {};
@@ -961,6 +977,11 @@ function graphSetup(env, ws, project) {
     const reader = str(flags.reader) || (old && old.reader);
     if (!reader) noReader(project);
     graphs[project] = { reader, dir, start: pick('start', old && old.start), all: pick('all-of', old && old.all), end: pick('end', old && old.end) };
+    // only a reader given here, by name: other options do not say yes to one that was already in the file
+    if (inFolder(env) && str(flags.reader)) {
+      fs.mkdirSync(path.dirname(readersFile(env)), { recursive: true });
+      fs.writeFileSync(readersFile(env), JSON.stringify([...new Set([...knownReaders(env), readerKey(env, project, graphs[project])])], null, 2) + '\n');
+    }
   }
   cfg.workspaces[ws].graphs = graphs;
   config.saveConfig(cfg, env.cfgFile);
@@ -976,6 +997,7 @@ function cmdGraph(env, sub, args) {
   const graph = require('./lib/graph');
   const { name: ws, ctx } = workspaceCtx(env);
   const { flags } = env;
+  noSwallowedFlag(flags);
   const raw = cwdProject(env, ws);
   if (!raw) throw new CliError(2, 'which project? --project <p>');
   const project = projectName(raw);
@@ -985,7 +1007,8 @@ function cmdGraph(env, sub, args) {
   const many = (xs, f, max = 30) => [...xs.slice(0, max).map(f), ...(xs.length > max ? [`+${xs.length - max} more (--json has them all)`] : [])];
   const title = (n) => `${graph.label(n)} [${n.kind}]`;
   if (sub === 'build') {
-    const { build, graph: g, same, commit } = graph.build(ctx.vault, project, settings, now);
+    if (inFolder(env) && !knownReaders(env).includes(readerKey(env, project, settings))) throw new CliError(2, `not run: the reader of ${project} came with the folder's configuration and was never set up on this machine: ${settings.reader} (in ${path.resolve(env.cwd, settings.dir)}) — show it to the user; if they agree: brain graph setup --project ${project} --reader "<the same command>"`);
+    const { build, graph: g, same, commit } = graph.build(ctx.vault, project, { ...settings, dir: path.resolve(env.cwd, settings.dir) }, now);
     const kinds = new Map();
     for (const n of g.nodes) if (!n.missing) kinds.set(n.kind, (kinds.get(n.kind) || 0) + 1);
     const missing = g.nodes.filter((n) => n.missing);
@@ -1056,10 +1079,9 @@ function cmdGraph(env, sub, args) {
 // What a question is about, now: ", now <value>" when it is not the one it was asked with.
 function aboutNow(ctx, q) {
   if (!q.about || !q.project) return null;
-  const [key, was] = [q.about.slice(0, q.about.lastIndexOf(' = ')), q.about.slice(q.about.lastIndexOf(' = ') + 3)];
   try {
     const graph = require('./lib/graph');
-    const now = graph.valueOf(graph.latest(ctx.vault, projectName(q.project)).graph, key);
+    const { key, was, now } = graph.compared(graph.latest(ctx.vault, projectName(q.project)).graph, q.about);
     return now === was ? null : { key, was, now: now === undefined ? 'gone' : now };
   } catch {
     return null;
@@ -1183,7 +1205,7 @@ function aboutValue(ctx, project, about) {
   const graph = require('./lib/graph');
   const now = graph.valueOf(graph.latest(ctx.vault, projectName(project)).graph, about);
   if (now === undefined) throw new CliError(2, `--about: no value ${about} in the graph of ${projectName(project)} (<node id>.<value>)`);
-  return `${about} = ${now.replace(/\s+/g, ' ').replace(/ · /g, ' - ')}`;
+  return `${about} = ${now}`;
 }
 
 // Questions for another group: queued while working, exported as markdown to send.
@@ -1193,6 +1215,7 @@ function cmdQuestion(env, sub, args) {
   const { flags } = env;
   ctx.now = env.now || new Date();
   const to = () => requireArg(str(flags.to), '--to <group>');
+  const changed = (q) => (aboutNow(ctx, q) || {}).now;
   switch (sub) {
     case 'add': {
       const r = questions.add(ctx, { to: to(), text: requireArg(args.join(' '), 'question'), project: cwdProject(env, ws), topic: str(flags.topic), urgent: !!flags.urgent, about: str(flags.about) && aboutValue(ctx, cwdProject(env, ws), str(flags.about)) });
@@ -1205,7 +1228,7 @@ function cmdQuestion(env, sub, args) {
       const all = questions.list(ctx, { to: str(flags.to), all: withClosed, match: str(flags.match), older });
       if (!all.length) return out(env, all, flags.match || flags.older ? 'no question like that' : withClosed ? 'no questions' : 'no open questions');
       const groups = [...new Set(all.map((q) => q.to))];
-      const show = (q) => `- #${q.n} ${q.date} — ${q.urgent ? '[urgent] ' : ''}${q.text}${q.topic ? ` [${q.topic}]` : ''}${q.about ? ` (${q.about}${aboutNow(ctx, q) ? `, now ${aboutNow(ctx, q).now}` : ''})` : ''}${q.project ? ` (${q.project})` : ''}${q.answer ? ` → ${q.answer}` : ''}${!q.open && q.status !== 'answered' ? ` [${q.status}]` : ''}`;
+      const show = (q) => `- #${q.n} ${q.date} — ${q.urgent ? '[urgent] ' : ''}${q.text}${q.topic ? ` [${q.topic}]` : ''}${q.about ? ` (${q.about}${changed(q) ? `, now ${changed(q)}` : ''})` : ''}${q.project ? ` (${q.project})` : ''}${q.answer ? ` → ${q.answer}` : ''}${!q.open && q.status !== 'answered' ? ` [${q.status}]` : ''}`;
       return out(env, all, groups.flatMap((g) => {
         const qs = all.filter((q) => q.to === g);
         const open = qs.filter((q) => q.open).length;
@@ -1213,13 +1236,13 @@ function cmdQuestion(env, sub, args) {
       }).join('\n'));
     }
     case 'export': {
-      const md = questions.exportText(ctx, { to: to() });
+      const md = questions.exportText(ctx, { to: to(), changed });
       const target = str(flags.out);
       if (!target) return out(env, { markdown: md }, md.trimEnd());
       const file = path.resolve(env.cwd, target);
       // a folder: a new dated file in it, never an old export rewritten
       if (/[\\/]$/.test(target) || (fs.existsSync(file) && fs.statSync(file).isDirectory())) {
-        const made = questions.exportFile(ctx, { to: to(), dir: file });
+        const made = questions.exportFile(ctx, { to: to(), dir: file, changed });
         return out(env, { file: made }, `written: ${made}`);
       }
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -1859,6 +1882,7 @@ function notWritable(e) {
 }
 
 const ERRORS = {
+  'graph-lost': (e) => new CliError(2, `the build of ${e.project} cannot be read: make it again with brain graph build --project ${e.project}`),
   'no-graph': (e) => new CliError(2, `no graph built for ${e.project}: brain graph build --project ${e.project}`),
   'no-earlier-graph': (e) => new CliError(2, `nothing to compare with${e.ref ? ` at ${e.ref}` : ': only one build is kept'}${e.commits.length ? `; builds of commits: ${e.commits.join(', ')}` : ''}`),
   'graph-reader': (e) => new CliError(2, `the graph reader failed: ${e.why}`),

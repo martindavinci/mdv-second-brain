@@ -145,8 +145,10 @@ function list(ctx, { to, all = false, match, older } = {}) {
     .filter((q) => (all || q.open) && (!match || norm(`${q.text} ${q.topic || ''}`).includes(norm(match))) && (older === undefined || age(q) >= older));
 }
 
-// The question as it is exported: with the value it is about.
-const sent = (q) => `${plain(q.text)}${q.about ? ` (${q.about})` : ''}`;
+// The question as it is exported: with the value it is about, and what it is now when it changed.
+const sent = (q, now) => `${plain(q.text)}${q.about ? ` (${q.about}${now ? `, now ${now}` : ''})` : ''}`;
+// Whether a line of an export is this question (`line` already through norm).
+const isSent = (q, line) => norm(sent(q)) === line || norm(q.text) === line || (!!q.about && line.startsWith(`${norm(`${plain(q.text)} (${q.about}`)}, now `) && line.endsWith(')'));
 const norm = (s) => plain(String(s)).toLowerCase().replace(/\s+/g, ' ').trim();
 
 // The one question line containing the text: an open one first, else a closed one (to change its status).
@@ -195,7 +197,7 @@ function done(ctx, { to, query, answer, status }) {
 
 // The open questions for a group as markdown to send: no vault links, grouped by project and, where given, by topic;
 // the groups with something urgent come first, and the urgent questions first in them.
-function exportText(ctx, { to }) {
+function exportText(ctx, { to, changed = () => null }) {
   const open = list(ctx, { to });
   if (!open.length) throw Object.assign(new Error('no-questions'), { to });
   const w = wordsOf(ctx.lang);
@@ -206,7 +208,7 @@ function exportText(ctx, { to }) {
   }
   const out = [`# ${w.for} ${open[0].to} — ${ymd(ctx.now || new Date())}`, ''];
   const first = (a, b) => !a.some((q) => q.urgent) - !b.some((q) => q.urgent);
-  const lines = (qs) => [...qs].sort((a, b) => !a.urgent - !b.urgent).flatMap((q, i) => [`${i + 1}. ${q.urgent ? `[${w.urgent}] ` : ''}${sent(q)}`, `   ${w.answer}:`]);
+  const lines = (qs) => [...qs].sort((a, b) => !a.urgent - !b.urgent).flatMap((q, i) => [`${i + 1}. ${q.urgent ? `[${w.urgent}] ` : ''}${sent(q, changed(q))}`, `   ${w.answer}:`]);
   for (const [k, qs] of [...groups].sort((a, b) => first(a[1], b[1]))) {
     out.push(`## ${k}`, '');
     if (!qs.some((q) => q.topic)) {
@@ -221,8 +223,8 @@ function exportText(ctx, { to }) {
 }
 
 // A new file in the folder each time (never an old one rewritten): "<Questions for g> — <date>.md", " (2)" when taken.
-function exportFile(ctx, { to, dir }) {
-  const md = exportText(ctx, { to });
+function exportFile(ctx, { to, dir, changed }) {
+  const md = exportText(ctx, { to, changed });
   const w = wordsOf(ctx.lang);
   const base = noteName(`${w.for} ${list(ctx, { to })[0].to} — ${ymd(ctx.now || new Date())}`);
   fs.mkdirSync(dir, { recursive: true });
@@ -274,16 +276,16 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
   if (!files.length) throw Object.assign(new Error('no-questions'), { to });
   const res = { answered: [], open: [], unmatched: [], already: [] };
   const run = () => {
-    const known = new Set(files.flatMap((f) => parse(f).map((q) => norm(sent(q)))));
+    const known = files.flatMap(parse);
     const general = new Set(Object.values(WORDS).map((w) => w.general.toLowerCase()));
-    for (const it of readFilled(text, (t) => known.has(norm(t)))) {
+    for (const it of readFilled(text, (t) => known.some((q) => isSent(q, norm(t))))) {
       const want = norm(it.text);
       const section = it.section && !general.has(it.section.toLowerCase()) ? it.section.toLowerCase() : null;
       const hits = [];
       for (const file of files) {
         fs.readFileSync(file, 'utf8').split('\n').forEach((l, i) => {
           const p = parseLine(l);
-          if (p && (norm(sent(p)) === want || norm(p.text) === want)) hits.push({ file, i, q: p });
+          if (p && isSent(p, want)) hits.push({ file, i, q: p });
         });
       }
       // an open one under the same project heading first

@@ -23,7 +23,7 @@ function setup(data = BASE) {
   write(join(m.code, 'reader.js'), "process.stdout.write(require('fs').readFileSync('graph.json', 'utf8'));");
   const run = async (...args) => {
     const o = io();
-    const code = await main(['--config', m.cfgFile, '--session', 'aaaa1111', ...args], { cwd: m.code, home: m.t, ...o });
+    const code = await main(['--config', m.cfgFile, '--session', 'aaaa1111', ...args], { cwd: m.code, home: m.t, env: { MDV_SECOND_BRAIN_CONFIG: m.cfgFile }, ...o });
     return { code, text: o.text().trim(), err: o.errText().trim() };
   };
   const ready = async (...more) => {

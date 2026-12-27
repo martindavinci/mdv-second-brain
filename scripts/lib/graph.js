@@ -37,10 +37,11 @@ function normalize(raw) {
   return { nodes: [...nodes.values()], edges };
 }
 
-function runReader({ reader, dir }) {
+function runReader({ reader, dir }, ms = TIMEOUT_MS) {
   if (!fs.existsSync(dir)) throw fail('graph-reader', { why: `its folder is not there: ${dir}` });
-  const r = spawnSync(reader, { shell: true, cwd: dir, encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  if (r.error) throw fail('graph-reader', { why: r.error.code === 'ETIMEDOUT' ? `no answer in ${TIMEOUT_MS / 1000} seconds` : r.error.message });
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'graphreader.js'), String(ms), reader], { cwd: dir, encoding: 'utf8', timeout: ms + 15000, maxBuffer: MAX_OUTPUT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (r.status === require('./graphreader').OVER || (r.error && r.error.code === 'ETIMEDOUT')) throw fail('graph-reader', { why: `no answer in ${ms / 1000} seconds` });
+  if (r.error) throw fail('graph-reader', { why: r.error.message });
   if (r.status !== 0) throw fail('graph-reader', { why: `exit ${r.status}${r.stderr.trim() ? `: ${clip(r.stderr.trim())}` : ''}` });
   try {
     return normalize(JSON.parse(r.stdout.replace(/^\uFEFF/, '')));
@@ -64,7 +65,22 @@ function builds(vault, project) {
   }
 }
 
-const load = (vault, project, id) => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(dirOf(vault, project), `${id}.json.gz`))).toString('utf8'));
+function load(vault, project, id) {
+  try {
+    return JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(dirOf(vault, project), `${id}.json.gz`))).toString('utf8'));
+  } catch {
+    throw fail('graph-lost', { project });
+  }
+}
+
+// The builds that cards still open are compared with once they are done.
+function awaited(vault) {
+  const tasks = require('./tasks');
+  return new Set(tasks.itemFiles(vault).map((f) => tasks.readNote(f).data).filter((d) => d.touches_since && !['completed', 'discarded'].includes(d.status)).map((d) => String(d.touches_since)));
+}
+
+// The same whatever the order the reader prints in.
+const canon = (g) => JSON.stringify([g.nodes, g.edges].map((l) => l.map((x) => JSON.stringify(x)).sort()));
 
 function latest(vault, project) {
   const [b] = builds(vault, project);
@@ -88,8 +104,18 @@ function build(vault, project, settings, now = new Date()) {
   const text = JSON.stringify(graph);
   return require('./lock').withLock(vault, () => {
     const all = builds(vault, project);
+    let was = null;
+    // one that cannot be read any more is replaced
+    while (all.length && !was) {
+      try {
+        was = load(vault, project, all[0].id);
+      } catch {
+        fs.rmSync(path.join(dirOf(vault, project), `${all[0].id}.json.gz`), { force: true });
+        all.shift();
+      }
+    }
     const [last] = all;
-    const same = last && JSON.stringify(load(vault, project, last.id)) === text;
+    const same = was && (JSON.stringify(was) === text || canon(was) === canon(graph));
     // a commit names a build only when the files were the ones of that commit
     const commits = commit && !dirty ? [commit] : [];
     if (same) Object.assign(last, { at: now.toISOString(), dirty, commits: [...new Set([...last.commits, ...commits])] });
@@ -101,9 +127,10 @@ function build(vault, project, settings, now = new Date()) {
       fs.writeFileSync(path.join(dirOf(vault, project), `${id}.json.gz`), zlib.gzipSync(text));
       all.unshift({ id, at: now.toISOString(), commits, dirty, nodes: graph.nodes.filter((n) => !n.missing).length, edges: graph.edges.length });
     }
-    const kept = all.slice(0, KEEP);
+    const wait = all.length > KEEP ? awaited(vault) : new Set();
+    const kept = all.filter((b, i) => i < KEEP || wait.has(b.id));
     fs.writeFileSync(indexOf(vault, project), JSON.stringify(kept, null, 2) + '\n');
-    for (const b of all.slice(KEEP)) fs.rmSync(path.join(dirOf(vault, project), `${b.id}.json.gz`), { force: true });
+    for (const b of all.filter((x) => !kept.includes(x))) fs.rmSync(path.join(dirOf(vault, project), `${b.id}.json.gz`), { force: true });
     return { build: kept[0], graph, same: !!same, commit };
   });
 }
@@ -158,8 +185,11 @@ function reachable(graph, settings) {
     const got = new Set(start.map((n) => n.id));
     const todo = [...got];
     const ready = (id) => {
-      const all = ins.get(id) || [];
       if (!needsAll.has(id)) return true;
+      // what it gives itself is no need
+      const all = (ins.get(id) || []).filter((e) => e.from !== id);
+      // nothing certain says what it needs
+      if (!guess && !all.some((e) => e.sure !== false)) return false;
       // with guesses allowed, a guessed need does not hold a node back
       const must = guess && all.some((e) => e.sure !== false) ? all.filter((e) => e.sure !== false) : all;
       return must.every((e) => got.has(e.from));
@@ -233,46 +263,73 @@ function mermaid(part, id) {
 
 const NOT_VALUES = new Set(['id', 'file', 'line', 'from', 'to', 'rel', 'missing']);
 const show = (v) => (v === undefined ? 'none' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+// for a line of text: a value may be a whole page
+const brief = (v) => clip(show(v).replace(/\s+/g, ' ').trim(), 120);
 
 function changes(a, b, defaults = {}) {
   const out = [];
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (NOT_VALUES.has(k)) continue;
     const [x, y] = [a, b].map((o) => (o[k] === undefined ? defaults[k] : o[k]));
-    if (JSON.stringify(x) !== JSON.stringify(y)) out.push(`${k} ${show(x)} → ${show(y)}`);
+    if (JSON.stringify(x) !== JSON.stringify(y)) out.push(`${k} ${brief(x)} → ${brief(y)}`);
   }
   return out;
 }
 
-// Connections by from, to and rel; a repeated one also by its place among its equals.
-function byKey(edges) {
-  const out = new Map();
-  for (const e of edges) {
-    const k = JSON.stringify([e.from, e.to, e.rel]);
-    let key = k;
-    for (let n = 2; out.has(key); n++) key = `${k}#${n}`;
-    out.set(key, e);
-  }
-  return out;
+// The connections of two graphs with the same from, to and rel, two by two: the equal ones first, so the order of
+// repeated ones says nothing; then what is left. → [[old | undefined, new | undefined]]
+function pairs(a, b) {
+  const by = (edges) => {
+    const out = new Map();
+    for (const e of edges) {
+      const k = JSON.stringify([e.from, e.to, e.rel]);
+      if (!out.has(k)) out.set(k, []);
+      out.get(k).push(e);
+    }
+    return out;
+  };
+  const [x, y] = [by(a), by(b)];
+  return [...new Set([...y.keys(), ...x.keys()])].flatMap((k) => {
+    let [p, q] = [x.get(k) || [], y.get(k) || []];
+    if (p.length > 1 || q.length > 1) {
+      const have = new Map();
+      for (const e of p) have.set(JSON.stringify(e), (have.get(JSON.stringify(e)) || 0) + 1);
+      const same = new Map();
+      q = q.filter((e) => {
+        const s = JSON.stringify(e);
+        if (!have.get(s)) return true;
+        have.set(s, have.get(s) - 1);
+        same.set(s, (same.get(s) || 0) + 1);
+        return false;
+      });
+      p = p.filter((e) => {
+        const s = JSON.stringify(e);
+        if (!same.get(s)) return true;
+        same.set(s, same.get(s) - 1);
+        return false;
+      });
+    }
+    return Array.from({ length: Math.max(p.length, q.length) }, (_, i) => [p[i], q[i]]);
+  });
 }
 
 // `only`: ids of nodes; just what touches them.
 function diff(a, b, settings, { only } = {}) {
-  const [an, bn] = [a, b].map((g) => new Map(g.nodes.map((n) => [n.id, n])));
-  const [ae, be] = [a, b].map((g) => byKey(g.edges));
-  const nameOf = (id) => label(bn.get(id) || an.get(id) || { id });
-  const keepN = (n) => !only || only.includes(n.id);
   const keepE = (e) => !only || only.includes(e.from) || only.includes(e.to);
-  const edge = (e) => ({ ...e, text: `${nameOf(e.from)} → ${e.rel} → ${nameOf(e.to)}` });
+  const [an, bn] = [a, b].map((g) => new Map(g.nodes.map((n) => [n.id, n])));
+  const both = pairs(a.edges, b.edges).filter(([x, y]) => keepE(y || x));
+  const nameOf = (id) => brief(label(bn.get(id) || an.get(id) || { id }));
+  const keepN = (n) => !only || only.includes(n.id);
+  const edge = (e) => ({ ...e, text: `${nameOf(e.from)} → ${brief(e.rel)} → ${nameOf(e.to)}` });
   const before = reachable(a, settings).maybe;
   const after = reachable(b, settings).maybe;
   return {
     nodesAdded: b.nodes.filter((n) => !an.has(n.id) && keepN(n)).map((n) => ({ id: n.id, text: label(n) })),
     nodesGone: a.nodes.filter((n) => !bn.has(n.id) && keepN(n)).map((n) => ({ id: n.id, text: label(n) })),
     nodesChanged: b.nodes.filter((n) => an.has(n.id) && keepN(n)).map((n) => ({ id: n.id, text: label(n), changes: changes(an.get(n.id), n) })).filter((n) => n.changes.length),
-    added: [...be].filter(([k, e]) => !ae.has(k) && keepE(e)).map(([, e]) => edge(e)),
-    gone: [...ae].filter(([k, e]) => !be.has(k) && keepE(e)).map(([, e]) => edge(e)),
-    changed: [...be].filter(([k, e]) => ae.has(k) && keepE(e)).map(([k, e]) => ({ ...edge(e), changes: changes(ae.get(k), e, { on: true, sure: true }) })).filter((e) => e.changes.length),
+    added: both.filter(([x]) => !x).map(([, y]) => edge(y)),
+    gone: both.filter(([, y]) => !y).map(([x]) => edge(x)),
+    changed: both.filter(([x, y]) => x && y).map(([x, y]) => ({ ...edge(y), changes: changes(x, y, { on: true, sure: true }) })).filter((e) => e.changes.length),
     lost: b.nodes.filter((n) => before.has(n.id) && !after.has(n.id) && keepN(n)).map((n) => ({ id: n.id, text: label(n) })),
     found: b.nodes.filter((n) => an.has(n.id) && !before.has(n.id) && after.has(n.id) && keepN(n)).map((n) => ({ id: n.id, text: label(n) })),
   };
@@ -293,17 +350,26 @@ function diffLines(d) {
 
 // --- what notes keep about the graph ---
 
-// "<a> -> <b>" → the two ids, checked in the graph.
+// "<a> -> <b>" → the two ids, checked in the graph. An id may hold an arrow itself: every arrow is tried.
 function parseLink(graph, text) {
-  const m = /^(.+?)\s*(?:->|→)\s*(.+)$/.exec(String(text).trim());
-  if (!m) throw fail('bad-link', { text });
-  return `${find(graph, m[1]).id} -> ${find(graph, m[2]).id}`;
+  const t = String(text).trim();
+  const ways = [...t.matchAll(/->|→/g)].map((m) => [t.slice(0, m.index).trim(), t.slice(m.index + m[0].length).trim()]).filter(([a, b]) => a && b);
+  if (!ways.length) throw fail('bad-link', { text });
+  const ids = new Set(graph.nodes.map((n) => n.id));
+  const exact = ways.find(([a, b]) => ids.has(a) && ids.has(b));
+  if (exact) return exact.join(' -> ');
+  let first = null;
+  for (const [a, b] of ways) {
+    try {
+      return `${find(graph, a).id} -> ${find(graph, b).id}`;
+    } catch (e) {
+      first = first || e;
+    }
+  }
+  throw first;
 }
 
-function holds(graph, link) {
-  const [a, b] = link.split(' -> ');
-  return graph.edges.some((e) => e.from === a && e.to === b && on(e));
-}
+const holds = (graph, link) => graph.edges.some((e) => `${e.from} -> ${e.to}` === link && on(e));
 
 // The rules of the project whose connection is gone.
 const brokenRules = (ctx, project, graph) => require('./registers').list(ctx, 'rules', { project }).filter((r) => r.link && !holds(graph, r.link));
@@ -312,9 +378,17 @@ const brokenRules = (ctx, project, graph) => require('./registers').list(ctx, 'r
 function valueOf(graph, about) {
   for (let k = about.lastIndexOf('.'); k > 0; k = about.lastIndexOf('.', k - 1)) {
     const n = graph.nodes.find((x) => x.id === about.slice(0, k));
-    if (n) return n[about.slice(k + 1)] === undefined ? undefined : show(n[about.slice(k + 1)]);
+    const key = about.slice(k + 1);
+    if (n) return Object.hasOwn(n, key) ? show(n[key]).replace(/\s+/g, ' ').trim().replace(/ · /g, ' - ') : undefined;
   }
   return undefined;
 }
 
-module.exports = { KEEP, normalize, builds, build, latest, earlier, load, find, label, place, on, reachable, holes, shortest, near, mermaid, diff, diffLines, parseLink, brokenRules, valueOf };
+// "<id>.<value> = <what it was>", as a question keeps it → { key, was, now }; now undefined when it is not there.
+function compared(graph, about) {
+  const cuts = [...about.matchAll(/ = /g)].map((m) => [about.slice(0, m.index), about.slice(m.index + 3)]);
+  const [key, was] = cuts.find(([k]) => valueOf(graph, k) !== undefined) || cuts[0] || [about, ''];
+  return { key, was, now: valueOf(graph, key) };
+}
+
+module.exports = { KEEP, runReader, compared, normalize, builds, build, latest, earlier, load, find, label, place, on, reachable, holes, shortest, near, mermaid, diff, diffLines, parseLink, brokenRules, valueOf };

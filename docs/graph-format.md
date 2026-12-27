@@ -9,11 +9,11 @@ brain graph setup --project shop --reader "node tools/graph.js" --start migratio
 brain graph build --project shop
 ```
 
-The settings stay in the configuration on your machine (`workspaces.<name>.graphs.<project>`), never in a note. `build` runs the reader with your shell in the project's folder (`--dir`, by default the repo you are in), for at most two minutes.
+The settings stay in the configuration (`workspaces.<name>.graphs.<project>`), never in a note. When the configuration is kept in the folder, a reader that came with it is not run until `graph setup --reader` was given on this machine. `build` runs the reader with your shell in the project's folder (`--dir`, by default the repo you are in), for at most two minutes; then it is stopped with what it started.
 
 | Option | Meaning |
 |---|---|
-| `--start` | ids or kinds that are there from the beginning; everything else must be reached from them |
+| `--start` | ids, names or kinds that are there from the beginning; everything else must be reached from them |
 | `--all-of` | kinds whose nodes need all their inputs; the others need one |
 | `--end` | ids or kinds nobody has to ask for, so they are not "of no use" |
 
@@ -41,8 +41,8 @@ A connection goes from what gives to what asks: `from` is needed by, creates, un
 | `from`, `to` | connection | required; an id with no node is reported as named but not defined |
 | `rel` | connection | a few words read between the two: "creates", "read by" |
 | `chance`, `count`, `file`, `line` | connection | shown |
-| `on: false` | connection | switched off: it gives nothing |
-| `sure: false` | connection | guessed from code, not read from a table: it can make a doubt, never a hole |
+| `on: false` | connection | switched off: it gives nothing, and a node that needs all its inputs does not wait for it |
+| `sure: false` | connection | guessed from code, not read from a table: it can make a doubt, never a hole; a node reached only by guesses is a doubt |
 
 Any other field is a value of its node or connection: `diff` compares it, and a question can be about it. Only the JSON goes to the standard output; an exit code other than 0 is a failed build, with the standard error as its reason.
 
@@ -57,12 +57,12 @@ Any other field is a value of its node or connection: `diff` compares it, and a 
 | `graph near "<node>" --depth 2` | the neighbourhood, as Mermaid |
 | `graph page` | one HTML file to search it |
 
-The last 10 different builds are kept in `.brain/graphs/` of the vault, never committed. A build is tied to a commit only when the tracked files had no other changes.
+The last 10 different builds, and the ones open cards were made on, are kept in `.brain/graphs/` of the vault, never committed. A build is tied to a commit only when the tracked files had no other changes.
 
 ## With the notes
 
-- `brain task add "…" --touches <node>`: when the card is done, what changed in that node goes in its Log.
-- `brain rule add "…" --link "<a> -> <b>"`: `brain check` fails, and `graph build` says so, once that connection is gone.
+- `brain task add "…" --touches <node>`: when the card is done (`task done`, not a drag on the board), what changed in that node goes in its Log.
+- `brain rule add "…" --link "<a> -> <b>"`: `brain check` counts it as failed, and `graph build` says so, once that connection is gone.
 - `brain question add "…" --to <group> --about <node id>.<value>`: the question goes out with the value of today, and says when it is no longer that.
 
 The graph says what is possible, not what is wise, and it knows the files only: data changed elsewhere is not in it.

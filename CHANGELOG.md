@@ -6,7 +6,7 @@
 - `graph why` shows what a node comes from and what asks for it, with file and line; `graph path` the shortest way between two; `graph near` a neighbourhood as Mermaid; `graph page` one HTML file to search it all.
 - `graph holes` lists what is asked for but can never be reached, and what is reachable but of no use. A connection the reader only guessed makes a doubt, never a hole.
 - `graph diff` compares with the build before, or with the one made at a commit: connections and values new, gone or changed, and nodes that can no longer be reached.
-- **Notes tied to it**: a card with `--touches` gets the changes of its nodes in its Log when it is done; a rule with `--link` makes `brain check` fail once its connection is gone; a question with `--about` goes out with the value of today and says when it has changed.
+- **Notes tied to it**: a card with `--touches` gets the changes of its nodes in its Log when it is done; a rule with `--link` counts as failed in `brain check` once its connection is gone; a question with `--about` goes out with the value of today and says when it has changed.
 
 ## 0.15.0 — 2026-12-27
 

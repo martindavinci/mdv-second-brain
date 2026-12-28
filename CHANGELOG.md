@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.1 — 2026-12-28
 
 Faults reported by a user of 0.16.0 who runs it with Codex; most of them concern Claude Code too.
 

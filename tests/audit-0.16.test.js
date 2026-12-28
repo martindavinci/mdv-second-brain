@@ -572,7 +572,34 @@ test('17 a number another program has by now does not hold the vault', () => {
   });
   assert.ok(fs.existsSync(file), 'not ours any more: left there');
   age(file, 1200);
-  assert.equal(lock.withLock(m.vault, () => 3, { timeoutMs: 1000 }), 3);
+  // a busy machine may need more than one try to say when that program started
+  assert.equal(lock.withLock(m.vault, () => 3, { timeoutMs: 60000 }), 3);
+});
+
+test('17 a system too slow to say when the holder started does not free the vault', () => {
+  const m = setup();
+  const file = join(m.vault, '.brain', 'lock');
+  const cp = require('node:child_process');
+  const lib = require.resolve('../scripts/lib/lock');
+  const real = cp.spawnSync;
+  const kept = require.cache[lib];
+  let answer = { status: null, stdout: '', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  cp.spawnSync = () => answer;
+  delete require.cache[lib];
+  try {
+    const fresh = require(lib);
+    const text = JSON.stringify({ ...JSON.parse(fresh.withLock(m.vault, () => read(file))), at: Date.now() - 1200000 });
+    write(file, text);
+    age(file, 1200);
+    assert.throws(() => fresh.withLock(m.vault, () => 1, { timeoutMs: 1 }), /vault-locked/);
+    assert.equal(read(file), text);
+    // nothing on this system can ever tell: the lock is not kept for good
+    answer = { status: null, stdout: '', error: Object.assign(new Error('spawnSync ENOENT'), { code: 'ENOENT' }) };
+    assert.equal(fresh.withLock(m.vault, () => 2, { timeoutMs: 1000 }), 2);
+  } finally {
+    cp.spawnSync = real;
+    require.cache[lib] = kept;
+  }
 });
 
 test('17 a lock someone else took meanwhile is not removed', () => {

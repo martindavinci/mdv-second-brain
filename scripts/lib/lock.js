@@ -24,12 +24,13 @@ function pidSpace() {
   }
 }
 
-// When a process started (ms), or null when the system does not tell.
+// When a process started (ms); null when the system does not tell, undefined when it did not answer in time.
 function startOf(pid) {
   const [cmd, args] = process.platform === 'win32'
     ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[DateTimeOffset]::new((Get-Process -Id ${pid}).StartTime).ToUnixTimeMilliseconds()`]]
     : ['ps', ['-o', 'etime=', '-p', String(pid)]];
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  if (r.error && r.error.code === 'ETIMEDOUT') return undefined;
   const said = r.status === 0 ? r.stdout.trim() : '';
   if (process.platform === 'win32') return /^\d+$/.test(said) ? Number(said) : null;
   const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(said);
@@ -56,7 +57,8 @@ function running(pid) {
 }
 
 // A long command keeps its lock while it runs. After deadMs its number may be another program's by now: it is when that
-// program started after the lock was taken, and when nothing can tell it counts as such.
+// program started after the lock was taken, and when nothing can tell it counts as such. No answer in
+// time is no answer: the lock stays, and the next try asks again.
 function abandoned(file, text, staleMs, starts, deadMs = 600000) {
   const age = Date.now() - fs.statSync(file).mtimeMs;
   if (age <= staleMs) return false;
@@ -65,8 +67,9 @@ function abandoned(file, text, staleMs, starts, deadMs = 600000) {
   if (o.ns !== undefined && o.ns !== pidSpace()) return age > deadMs;
   if (!running(o.pid)) return true;
   if (age <= deadMs) return false;
-  if (o.at && !starts.has(o.pid)) starts.set(o.pid, startOf(o.pid));
+  if (o.at && starts.get(o.pid) === undefined) starts.set(o.pid, startOf(o.pid));
   const started = o.at ? starts.get(o.pid) : null;
+  if (started === undefined) return false;
   return started === null || started > o.at + SLACK_MS;
 }
 

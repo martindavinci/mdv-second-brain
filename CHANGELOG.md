@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.1 — 2026-12-28
+
+- **The vault's lock**: when a command had been at work for over ten minutes and the system was too slow to say when it started (over 5 seconds, on a busy Windows machine), another command took its lock and both could write. The lock now stays, and the other command says the vault is locked. Since 0.16.1.
+
 ## 0.17.0 — 2026-12-28
 
 New ways to look before acting, and to go back to work. All of them were proposed by a user; every command that only shows something writes nothing.

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
 const notes = require('./notes');
-const { ymd, parseYmd, unwrapLink } = require('./names');
+const { isPrivate, ymd, parseYmd, unwrapLink } = require('./names');
 const { projectOf } = require('./distil');
 
 const MARKERS = ['❌', '🟡', '❓'];
@@ -29,7 +29,7 @@ function files(vault) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
         if (!SKIP_DIRS.has(e.name)) walk(full, false);
-      } else if (e.name.endsWith('.md') && !(top && SKIP_ROOT.has(e.name)) && !/\.local\.md$/.test(e.name)) out.push(full);
+      } else if (e.name.endsWith('.md') && !(top && SKIP_ROOT.has(e.name)) && !isPrivate(full)) out.push(full);
     }
   };
   walk(vault, true);

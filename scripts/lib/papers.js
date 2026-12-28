@@ -9,12 +9,12 @@ const claims = require('./claims');
 const tasks = require('./tasks');
 const templates = require('./templates');
 const { shortId } = require('./daily');
-const { projectName, unwrapLink, ymd, parseYmd } = require('./names');
+const { isPrivate, projectName, unwrapLink, ymd, parseYmd } = require('./names');
 
 const DIRS = { report: 'Reports', handoff: 'Hand-offs' };
 const WORDS = {
-  en: { distil: 'To distil', answer: 'Answer', by: 'session' },
-  it: { distil: 'Da distillare', answer: 'Risposta', by: 'sessione' },
+  en: { distil: 'To distil', answer: 'Answer', by: 'session', accepted: 'accepted by session', released: 'given back by session', card: 'card' },
+  it: { distil: 'Da distillare', answer: 'Risposta', by: 'sessione', accepted: 'accettata dalla sessione', released: 'restituita dalla sessione', card: 'scheda' },
 };
 const wordsOf = (ctx) => WORDS[ctx.lang] || WORDS.en;
 const DISTIL = new Set(Object.values(WORDS).map((w) => w.distil.toLowerCase()));
@@ -48,7 +48,7 @@ function files(vault, type) {
   } catch {}
   return dirs.flatMap((d) => {
     try {
-      return fs.readdirSync(d, { withFileTypes: true }).filter((f) => !f.isDirectory() && f.name.endsWith('.md') && !f.name.endsWith('.local.md')).map((f) => path.join(d, f.name));
+      return fs.readdirSync(d, { withFileTypes: true }).filter((f) => !f.isDirectory() && f.name.endsWith('.md') && !isPrivate(path.join(d, f.name))).map((f) => path.join(d, f.name));
     } catch {
       return [];
     }
@@ -102,9 +102,9 @@ function list(ctx, type, { project, pending = false, targets } = {}) {
       const base = { name: path.basename(file, '.md'), file, project: unwrapLink(data.project) || null, session: data.session ? String(data.session) : null, date: String(data.created || '') };
       return type === 'report'
         ? { ...base, distilled: data.distilled && data.distilled !== 'false' ? String(data.distilled) : null, open: openLines(text, isPlace) }
-        : { ...base, status: data.status === 'done' ? 'done' : 'open', to: data.to ? String(data.to) : null };
+        : { ...base, status: ['done', 'accepted'].includes(data.status) ? data.status : 'open', to: data.to ? String(data.to) : null, ...(data.status === 'accepted' ? { acceptedBy: String(data.accepted_by || ''), accepted: String(data.accepted_at || ''), ...(data.accepted_task ? { task: unwrapLink(data.accepted_task) } : {}) } : {}) };
     })
-    .filter((n) => (!want || (n.project || '').toLowerCase() === want) && (!pending || (type === 'report' ? !n.distilled : n.status === 'open')))
+    .filter((n) => (!want || (n.project || '').toLowerCase() === want) && (!pending || (type === 'report' ? !n.distilled : n.status !== 'done')))
     .sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
 }
 
@@ -135,22 +135,91 @@ function mark(ctx, name, query) {
   return { name: r.name, file: r.file, ticked: hits.map((l) => l.text), left };
 }
 
-function answer(ctx, name, text) {
+const relOf = (ctx, f) => path.relative(ctx.vault, f).replace(/\\/g, '/');
+
+// A hand-off a session at work has accepted is that session's.
+function notOthers(ctx, h, force) {
+  if (force || h.status !== 'accepted' || (ctx.sid && h.acceptedBy === shortId(ctx.sid))) return;
+  const seen = require('./taken').seenByName(ctx.vault, h.acceptedBy);
+  if (nowOf(ctx).getTime() - seen < require('./state').LIVE_MS) throw fail('handoff-taken', { name: h.name, session: h.acceptedBy, since: h.accepted, seen });
+}
+
+// The hand-off, `others` (the files `then` writes) and what is in them: all, or none.
+function together(h, others, write, then) {
+  const before = [h.file, ...others].map((f) => [f, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null]);
+  try {
+    write();
+    return then();
+  } catch (e) {
+    require('./tasks').putBack(before);
+    throw e;
+  }
+}
+
+// This session takes the work of a hand-off, and with `card` the card too: both, or neither.
+function accept(ctx, name, { card, force = false } = {}) {
+  const taken = require('./taken');
   const h = pick(ctx, 'handoff', name);
+  if (h.status === 'done') throw fail('handoff-done', { name: h.name });
+  notOthers(ctx, h, force);
+  const now = nowOf(ctx);
+  const mine = shortId(ctx.sid);
+  const tasks = require('./tasks');
+  // what the boards say goes in the notes first, so that only the card's own move is left to undo
+  if (card) tasks.syncFromBoard(ctx);
+  const cardFile = card ? taken.look(ctx, card, ctx.sid, { now, force }).file : null;
+  const on = card ? path.basename(cardFile, '.md') : null;
   const w = wordsOf(ctx);
-  notes.append(ctx, path.relative(ctx.vault, h.file).replace(/\\/g, '/'), { section: w.answer, text: `- ${ymd(nowOf(ctx))}${ctx.sid ? `, ${w.by} ${shortId(ctx.sid)}` : ''}: ${oneLine(text)}` });
+  const from = h.status === 'accepted' && h.acceptedBy !== mine ? h.acceptedBy : null;
+  const again = h.status === 'accepted' && !from && (!on || h.task === on);
+  const write = () => {
+    if (again) return;
+    notes.append(ctx, relOf(ctx, h.file), { section: 'Log', text: `- ${ymd(now)} — ${w.accepted} ${mine}${on ? `, ${w.card} [[${on}]]` : ''}` });
+    setData(ctx, h.file, { status: 'accepted', accepted_by: mine, accepted_at: ymd(now), ...(on ? { accepted_task: `[[${on}]]` } : from ? { accepted_task: '' } : {}) });
+  };
+  const others = on ? [cardFile, taken.fileOf(ctx.vault), ...tasks.openBoards(ctx).map((b) => b.file)] : [];
+  const started = together(h, others, write, () => (on ? taken.start(ctx, card, ctx.sid, { now, force }) : null));
+  // one hand-off, one card: the one accepted with it before is free again
+  const was = on && h.task && h.task !== on ? taken.holder(ctx.vault, h.task, now) : null;
+  const dropped = was && was.session === ctx.sid ? h.task : null;
+  if (dropped) taken.drop(ctx.vault, dropped, now);
+  return { name: h.name, file: h.file, session: mine, card: on, ...(dropped ? { dropped } : {}), ...(from ? { from } : {}), ...(started && started.old ? { cardFrom: shortId(started.old.session) } : {}) };
+}
+
+// Given back: open for everyone again, with its history; its card is nobody's.
+function release(ctx, name, { force = false } = {}) {
+  const taken = require('./taken');
+  const h = pick(ctx, 'handoff', name);
+  if (h.status !== 'accepted') throw fail(h.status === 'done' ? 'handoff-done' : 'handoff-open', { name: h.name });
+  notOthers(ctx, h, force);
+  const w = wordsOf(ctx);
+  const held = h.task && taken.holder(ctx.vault, h.task, nowOf(ctx));
+  const card = held && shortId(held.session) === h.acceptedBy ? h.task : null;
+  together(h, [taken.fileOf(ctx.vault)], () => {
+    notes.append(ctx, relOf(ctx, h.file), { section: 'Log', text: `- ${ymd(nowOf(ctx))} — ${w.released} ${ctx.sid ? shortId(ctx.sid) : h.acceptedBy}` });
+    setData(ctx, h.file, { status: 'open', accepted_by: '', accepted_at: '', accepted_task: '' });
+  }, () => card && taken.drop(ctx.vault, card, nowOf(ctx)));
+  return { name: h.name, file: h.file, card };
+}
+
+function answer(ctx, name, text, { force = false } = {}) {
+  const h = pick(ctx, 'handoff', name);
+  notOthers(ctx, h, force);
+  const w = wordsOf(ctx);
+  notes.append(ctx, relOf(ctx, h.file), { section: w.answer, text: `- ${ymd(nowOf(ctx))}${ctx.sid ? `, ${w.by} ${shortId(ctx.sid)}` : ''}: ${oneLine(text)}` });
   setData(ctx, h.file, { status: 'done' });
   return { name: h.name, file: h.file };
 }
 
-// One line for the session context: the open hand-offs of the other sessions, those of the folder's project first.
+// One line for the session context: the hand-offs of the other sessions nobody at work has accepted, those of the folder's project first.
 function waitingLine(ctx, sid, project) {
   const mine = shortId(sid);
   const rank = (h) => (project && (h.project || '').toLowerCase() === project.toLowerCase() ? 0 : 1);
-  const all = list(ctx, 'handoff', { pending: true }).filter((h) => h.session !== mine).sort((a, b) => rank(a) - rank(b));
+  const gone = (h) => h.status === 'accepted' && nowOf(ctx).getTime() - require('./taken').seenByName(ctx.vault, h.acceptedBy) >= require('./state').LIVE_MS;
+  const all = list(ctx, 'handoff', { pending: true }).filter((h) => h.session !== mine && (h.status === 'open' || gone(h))).sort((a, b) => rank(a) - rank(b));
   if (!all.length) return null;
   const some = all.slice(0, 3).map((h) => `"${h.name}"${h.session ? ` (session ${h.session}${h.to ? `, for ${h.to}` : ''})` : ''}`);
-  return `hand-offs waiting: ${some.join(', ')}${all.length > 3 ? `, +${all.length - 3} more (hand-off list)` : ''} — \`show "<name>"\`, then \`hand-off done "<name>" --answer "…"\``;
+  return `hand-offs waiting: ${some.join(', ')}${all.length > 3 ? `, +${all.length - 3} more (hand-off list)` : ''} — \`show "<name>"\`, \`hand-off accept "<name>"\` to start, \`hand-off done "<name>" --answer "…"\` to close`;
 }
 
 // Every line still to distil, by destination, with where it is already written; and the reports with nothing left.
@@ -172,8 +241,8 @@ function toDistil(ctx, { project, targets } = {}) {
 }
 
 // Hand-offs answered more than `days` ago go to the archive, like finished cards.
-function archiveAnswered(ctx, now = new Date(), days = 14) {
-  const old = files(ctx.vault, 'handoff').filter((f) => {
+const answeredBefore = (ctx, now, days) =>
+  files(ctx.vault, 'handoff').filter((f) => {
     try {
       const { data } = frontmatter.parse(fs.readFileSync(f, 'utf8'));
       const at = data.type === 'handoff' && data.status === 'done' && parseYmd(String(data.updated));
@@ -182,8 +251,11 @@ function archiveAnswered(ctx, now = new Date(), days = 14) {
       return false;
     }
   });
+
+function archiveAnswered(ctx, now = new Date(), days = 14) {
+  const old = answeredBefore(ctx, now, days);
   for (const f of old) tasks.moveToArchive(ctx, f);
   return old.length;
 }
 
-module.exports = { archiveAnswered, DIRS, add, list, mark, answer, waitingLine, toDistil };
+module.exports = { answeredBefore, archiveAnswered, DIRS, add, list, mark, accept, release, answer, waitingLine, toDistil };

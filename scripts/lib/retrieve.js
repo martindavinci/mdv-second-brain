@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
-const { projectName, unwrapLink } = require('./names');
+const { isPrivate, projectName, unwrapLink } = require('./names');
 const projects = require('./projects');
 
 const CONTEXT_MAX = 2500;
@@ -43,7 +43,7 @@ function context(ctx, project, { notes = [] } = {}) {
   const active = all.filter((i) => i.status === 'in-progress' || i.status === 'todo');
   if (active.length) {
     out.push('work:');
-    for (const i of active.slice(0, 10)) out.push(clip(`- ${i.name} [${i.status}${i.stage ? ` · ${i.stage}` : ''}]${i.blocked ? ' 🔒' : ''}${!p && i.project ? ` (${i.project})` : ''} — ${firstStateLine(tasks.readNote(i.file).body)}`, 180));
+    for (const i of active.slice(0, 10)) out.push(clip(`- ${i.name} [${i.status}${tasks.stageText(i) ? ` · ${tasks.stageText(i)}` : ''}]${i.blocked ? ' 🔒' : ''}${!p && i.project ? ` (${i.project})` : ''} — ${firstStateLine(tasks.readNote(i.file).body)}`, 180));
     if (active.length > 10) out.push(`+${active.length - 10} more (task list --project ${p || ''})`.replace(' --project )', ')'));
   }
   const bugs = all.filter((i) => i.kind === 'issue' && i.status !== 'completed' && i.status !== 'discarded').length;
@@ -68,7 +68,7 @@ function walk(dir, top, archive, out) {
     if (e.isDirectory()) {
       if (top && (SKIP_TOP.has(e.name) || (!archive && e.name === '90_Archive'))) continue;
       walk(full, false, archive, out);
-    } else if (e.name.endsWith('.md') && !e.name.endsWith('.local.md')) out.push(full); // secrets and private prose never reach the context
+    } else if (e.name.endsWith('.md') && !isPrivate(full)) out.push(full); // secrets and private prose never reach the context
   }
   return out;
 }
@@ -76,9 +76,10 @@ function walk(dir, top, archive, out) {
 // Case- and accent-insensitive: "perche" finds "perché", "CITTÀ" finds "città".
 const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-function search(ctx, query, { project, type, limit = 10, archive = false } = {}) {
+function search(ctx, query, { project, type, limit = 10, archive = false, explain = false } = {}) {
   const tasks = require('./tasks');
-  const terms = fold(String(query || '')).split(/\s+/).filter(Boolean);
+  const words = String(query || '').split(/\s+/).filter((w) => fold(w));
+  const terms = words.map(fold);
   if (!terms.length) return [];
   const count = (s) => {
     const f = fold(s);
@@ -100,41 +101,70 @@ function search(ctx, query, { project, type, limit = 10, archive = false } = {})
       if (p !== wantProject) continue;
     }
     let best = null;
-    const consider = (score, heading, line) => {
-      if (!best || score > best.score) best = { score, heading, snippet: clip(line.trim(), 200) };
+    // `at`: the line in the body, from 0; `under`: the line of its heading
+    const consider = (score, heading, line, at = -1, under = -1) => {
+      if (!best || score > best.score) best = { score, heading, snippet: clip(line.trim(), 200), line, at, under };
     };
     if (has(name)) consider(100, '', name);
     let heading = '';
+    let under = -1;
     let inLog = false;
     // no single line holds every term: the note still counts when it does as a whole, shown by the line with most
     let partial = null;
-    const keep = (n, line) => {
-      if (n && (!partial || n > partial.n || (n === partial.n && partial.inLog && !inLog))) partial = { n, heading, line, inLog };
+    const keep = (n, line, at) => {
+      if (n && (!partial || n > partial.n || (n === partial.n && partial.inLog && !inLog))) partial = { n, heading, line, inLog, at, under };
     };
-    for (const line of body.split('\n')) {
+    const bodyLines = body.split(/\r?\n/);
+    for (const [at, line] of bodyLines.entries()) {
       const h = /^#{1,6}\s+(.*)$/.exec(line);
       if (h) {
         heading = h[1].trim();
+        under = at;
         inLog = /^log$/i.test(heading);
-        if (has(heading)) consider(10, heading, line);
+        if (has(heading)) consider(10, heading, line, at, under);
         // the title line repeats the note name, already matched above
-        else if (fold(heading) !== fold(name)) keep(count(heading), line);
+        else if (fold(heading) !== fold(name)) keep(count(heading), line, at);
         continue;
       }
       if (!line.trim()) continue;
       const n = count(line);
-      if (n === terms.length) consider(inLog ? 0.5 : 1, heading, line);
-      else keep(n, line);
+      if (n === terms.length) consider(inLog ? 0.5 : 1, heading, line, at, under);
+      else keep(n, line, at);
     }
     // boards and idea lists hold one unrelated item per line: terms spread over them match by chance
     const listNote = data['kanban-plugin'] || /(^| )Ideas( Archive)?$/.test(name);
-    if (!best && partial && !listNote && has(`${name}\n${body}`)) consider(0.25, partial.heading, partial.line);
-    if (best) hits.push({ path: path.relative(ctx.vault, file).replace(/\\/g, '/'), name, heading: best.heading, snippet: best.snippet, score: best.score });
+    if (!best && partial && !listNote && has(`${name}\n${body}`)) consider(0.25, partial.heading, partial.line, partial.at, partial.under);
+    if (best) hits.push({ path: path.relative(ctx.vault, file).replace(/\\/g, '/'), name, heading: best.heading, snippet: best.snippet, score: best.score, ...(explain ? { why: () => reasons(ctx, { file, text, body, bodyLines, name, best, words, terms, inLog: partial && partial.at === best.at && partial.inLog }) } : {}) });
   }
   return hits
     .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
     .slice(0, limit > 0 ? limit : undefined)
-    .map(({ score, ...h }) => h);
+    .map(({ score, why, ...h }) => (why ? { ...h, ...why() } : h));
 }
 
-module.exports = { context, search, CONTEXT_MAX };
+const IN = { 100: 'name', 10: 'heading', 1: 'text', 0.5: 'log' };
+
+// Why a note is a result: where it matched, the line an editor shows, the words found there and the ones only elsewhere
+// in the note, and the command that shows that section (none when it would show another).
+function reasons(ctx, { file, text, body, bodyLines, name, best, words, terms, inLog }) {
+  const tasks = require('./tasks');
+  const said = fold(best.line);
+  const there = words.filter((w, i) => said.includes(terms[i]));
+  const plain = (s) => !/["`$\\]/.test(s);
+  const alone = tasks.findNotes(ctx.vault, name);
+  const first = bodyLines.findIndex((l) => /^#{1,6}\s/.test(l) && l.replace(/^#+\s+/, '').trim().toLowerCase() === best.heading.toLowerCase());
+  const section = best.heading && best.under >= 0 && first === best.under && plain(best.heading) ? ` --section "${best.heading}"` : '';
+  return {
+    matchedIn: IN[best.score] || (inLog ? 'log' : best.at === best.under ? 'heading' : 'text'),
+    line: best.at < 0 ? null : text.slice(0, text.length - body.length).split('\n').length + best.at,
+    terms: there,
+    missing: words.filter((w) => !there.includes(w)),
+    spread: best.score === 0.25,
+    show: alone.length === 1 && alone[0] === file && plain(name) ? `brain show "${name}"${section}` : null,
+  };
+}
+
+// The notes a search may look into.
+const searchable = (vault, archive = false) => walk(vault, true, archive, []);
+
+module.exports = { context, search, searchable, CONTEXT_MAX };

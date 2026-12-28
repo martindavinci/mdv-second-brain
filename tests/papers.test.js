@@ -81,7 +81,7 @@ test('reports and hand-offs are not orphans for health', async () => {
 test('a hand-off waits for the other sessions, and leaves once it is answered', async () => {
   const m = setup();
   assert.equal((await m.a('hand-off', 'add', 'Finish the exporter', '--text', 'The parser is done; the writer is missing.')).code, 0);
-  assert.match(m.context(B), /hand-offs waiting: "Finish the exporter" \(session aaaa1111\) — `show "<name>"`, then `hand-off done "<name>" --answer "…"`/);
+  assert.match(m.context(B), /hand-offs waiting: "Finish the exporter" \(session aaaa1111\) — `show "<name>"`, `hand-off accept "<name>"` to start, `hand-off done "<name>" --answer "…"` to close/);
   assert.doesNotMatch(m.context(A), /hand-offs waiting/);
   assert.equal((await m.b('hand-off', 'done', 'Finish the exporter')).code, 2);
   assert.equal((await m.b('hand-off', 'done', 'Finish the exporter', '--answer', 'Writer added.')).code, 0);

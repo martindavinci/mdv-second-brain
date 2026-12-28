@@ -175,7 +175,9 @@ function discardIdea(ctx, id, now = new Date()) {
   return updateIdea(ctx, id, (i) => Object.assign(i, { state: 'discarded', link: null, closed: ymd(now) }));
 }
 
-function archiveIdeas(ctx, now = new Date(), days = 14) {
+// The closed ideas older than `days` and what the archive already has of them: { pending: [{ file, lines, take }], arch,
+// insert: [{ heading, raw }], already, sameId } — sameId: the ideas whose 🆔 is there with other words, kept both.
+function planArchive(ctx, now, days) {
   const cutoff = now.getTime() - days * 86400000;
   const archFile = path.join(ctx.vault, '90_Archive', 'Ideas Archive.md');
   const pending = [];
@@ -188,23 +190,40 @@ function archiveIdeas(ctx, now = new Date(), days = 14) {
     });
     if (take.length) pending.push({ file, lines, take });
   }
-  if (!pending.length) return 0;
-  // the archive is written first: if that fails, nothing has left the inbox yet (and a retry never duplicates)
   const arch = readLines(archFile, `${T(ctx).title} Archive`);
-  const have = arch.join('\n');
+  const words = new Map();
+  for (const e of scan(arch)) {
+    const i = parseLine(e.raw);
+    if (i.id) words.set(i.id, [...(words.get(i.id) || []), i.text]);
+  }
+  const plan = { pending, archFile, arch, insert: [], already: 0, sameId: [] };
   // a line without 🆔 is one idea with its heading: the same words under two projects are two
   const keyOf = (e) => `${e.heading || T(ctx).general}\n${e.raw}`;
   const there = new Map();
   for (const e of scan(arch)) there.set(keyOf(e), (there.get(keyOf(e)) || 0) + 1);
   for (const { take } of pending) {
     for (const e of take) {
-      const id = parseLine(e.raw).id;
-      if (id && have.includes(`🆔 ${id}`)) continue;
+      const { id, text } = parseLine(e.raw);
+      const same = id && words.get(id);
       const n = there.get(keyOf(e)) || 0;
-      if (n) there.set(keyOf(e), n - 1);
-      else insertUnder(arch, e.heading || T(ctx).general, [e.raw]);
+      if (same && same.includes(text)) plan.already++;
+      else if (!same && n) {
+        there.set(keyOf(e), n - 1);
+        plan.already++;
+      } else {
+        if (same) plan.sameId.push(id);
+        plan.insert.push({ heading: e.heading || T(ctx).general, raw: e.raw });
+      }
     }
   }
+  return plan;
+}
+
+function archiveIdeas(ctx, now = new Date(), days = 14) {
+  const { pending, archFile, arch, insert } = planArchive(ctx, now, days);
+  if (!pending.length) return 0;
+  // the archive is written first: if that fails, nothing has left the inbox yet (and a retry never duplicates)
+  for (const { heading, raw } of insert) insertUnder(arch, heading, [raw]);
   writeLines(archFile, arch);
   let moved = 0;
   for (const { file, lines, take } of pending) {
@@ -229,4 +248,4 @@ function takeSection(file, heading) {
   return body;
 }
 
-module.exports = { ideasFile, addIdea, listIdeas, promoteIdea, discardIdea, archiveIdeas, parseLine, formatLine, insertUnder, takeSection, readLines, writeLines, TEXT };
+module.exports = { ideasFile, addIdea, listIdeas, promoteIdea, discardIdea, planArchive, archiveIdeas, parseLine, formatLine, insertUnder, takeSection, readLines, writeLines, TEXT };

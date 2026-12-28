@@ -51,6 +51,7 @@ Any other field is a value of its node or connection: `diff` compares it, and a 
 | Command | Answer |
 |---|---|
 | `graph why "<node>"` | what it comes from and what asks for it, with file and line |
+| `graph impact "<node>" --depth 3` | what to check when it changes: every node that comes from it, once, with the way there, its place, rules, open cards and open questions. A way without guesses wins over a shorter one with them; what only a guess reaches is listed apart. From the last build: it runs nothing |
 | `graph path "<a>" "<b>"` | the shortest way |
 | `graph holes` | asked for but never reachable; ends nobody can reach; never reachable and asked for only by a guess; reachable only by a guess; reachable but of no use |
 | `graph diff [<commit>]` | connections and values new, gone or changed, and nodes that can no longer be reached, against the build before or the one made at that commit |

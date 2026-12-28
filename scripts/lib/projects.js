@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
-const { projectName, unwrapLink, ymd } = require('./names');
+const { isPrivate, projectName, unwrapLink, ymd } = require('./names');
 
 const ROOT = '20_Projects';
 
@@ -34,7 +34,7 @@ function projectNames(vault) {
   const names = new Set();
   for (const e of entries(vault)) {
     if (e.isDirectory()) names.add(e.name);
-    else if (e.name.endsWith('.md') && !e.name.endsWith('.local.md')) names.add(e.name.slice(0, -3));
+    else if (e.name.endsWith('.md') && !isPrivate(e.name)) names.add(e.name.slice(0, -3));
   }
   return [...names].sort((a, b) => a.localeCompare(b));
 }
@@ -42,13 +42,12 @@ function projectNames(vault) {
 const projectsWithHub = (vault) => projectNames(vault).filter((p) => findHub(vault, p));
 
 // Moves every hub still inside its folder next to it; drops the folder when nothing else is left in it.
+const hubsToMove = (vault) => projectNames(vault).filter((p) => fs.existsSync(legacyHubFile(vault, p)) && !fs.existsSync(hubFile(vault, p)));
+
 function migrateHubs(vault) {
   const moved = [];
-  for (const p of projectNames(vault)) {
-    const from = legacyHubFile(vault, p);
-    const to = hubFile(vault, p);
-    if (!fs.existsSync(from) || fs.existsSync(to)) continue;
-    fs.renameSync(from, to);
+  for (const p of hubsToMove(vault)) {
+    fs.renameSync(legacyHubFile(vault, p), hubFile(vault, p));
     for (const extra of [`${p}.local.md`]) {
       const f = path.join(projectDir(vault, p), extra);
       if (fs.existsSync(f) && !fs.existsSync(path.join(projectsRoot(vault), extra))) fs.renameSync(f, path.join(projectsRoot(vault), extra));
@@ -103,4 +102,4 @@ function relate(vault, rawA, rel, rawB, { remove = false, day = ymd() } = {}) {
   return { a, rel, b, removed: remove, changed };
 }
 
-module.exports = { ROOT, RELATIONS, projectsRoot, projectDir, hubFile, legacyHubFile, relHub, findHub, projectNames, projectsWithHub, migrateHubs, hubConflicts, hubName, relations, relate };
+module.exports = { ROOT, RELATIONS, projectsRoot, projectDir, hubFile, legacyHubFile, relHub, findHub, projectNames, projectsWithHub, hubsToMove, migrateHubs, hubConflicts, hubName, relations, relate };

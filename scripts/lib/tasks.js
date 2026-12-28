@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const board = require('./board');
@@ -69,7 +70,7 @@ const sameTitle = (a, b) => lower(titleText(a)) === lower(titleText(b));
 
 // A name or a title → the note's file. A title too long for a file name is matched by the `title:` of the notes that
 // share its cut name ("X", "X 2"…): two titles that differ after the cut are two notes.
-function lookup(idx, name) {
+function lookup(idx, name, dataOf = (file) => frontmatter.parse(fs.readFileSync(file, 'utf8')).data) {
   if (idx.has(lower(name))) return idx.get(lower(name));
   for (const k of nameKeys(name)) {
     if (!isShortened(name)) {
@@ -80,7 +81,7 @@ function lookup(idx, name) {
     const base = lower(k);
     for (const [key, file] of idx) {
       if (!key.startsWith(base) || !/^( \d+)?$/.test(key.slice(base.length))) continue;
-      const { title } = frontmatter.parse(fs.readFileSync(file, 'utf8')).data;
+      const { title } = dataOf(file);
       if (title && sameTitle(title, name)) return file;
     }
   }
@@ -89,7 +90,8 @@ function lookup(idx, name) {
 
 // "Fix printer.local" is not a private note: as a file name it would be one.
 function ordinaryName(title) {
-  const name = noteName(title);
+  // nor one that begins with a dot: no list would show it
+  const name = noteName(noteName(title).replace(/^[.\s]+/, ''));
   return isPrivate(name) ? name.replace(/\.local$/, ' local') : name;
 }
 
@@ -163,18 +165,22 @@ function readNote(file) {
 
 // Writes back only the frontmatter keys that changed; the rest of the file stays as the user wrote it.
 function writeNote(ctx, file, note) {
+  fs.writeFileSync(file, noteText(ctx, note));
+}
+
+function noteText(ctx, note) {
   note.data.updated = today(ctx);
   const before = note.orig ? JSON.parse(note.orig) : {};
   const changes = {};
   for (const [k, v] of Object.entries(note.data)) if (JSON.stringify(before[k]) !== JSON.stringify(v)) changes[k] = v;
-  fs.writeFileSync(file, note.raw !== undefined ? frontmatter.setKeys(note.raw, changes) : frontmatter.stringify(note.data, note.body));
+  return note.raw !== undefined ? frontmatter.setKeys(note.raw, changes) : frontmatter.stringify(note.data, note.body);
 }
 
 // A card's link → note file: exact name, then the last path segment, then the sanitized forms.
-function resolveLink(idx, link) {
+function resolveLink(idx, link, dataOf) {
   const base = link.split('/').pop();
   for (const c of [link, base]) {
-    const file = lookup(idx, c);
+    const file = lookup(idx, c, dataOf);
     if (file) return file;
   }
   return null;
@@ -257,7 +263,16 @@ function restate(ctx, text, kind, status) {
   return text.slice(0, m.index) + m[1] + said + after;
 }
 
-function createNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo, template, touches }) {
+function createNote(ctx, kind, fields) {
+  const { file, text } = draftNote(ctx, kind, fields);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  // 'wx': never replace a note that already exists
+  fs.writeFileSync(file, text, { flag: 'wx' });
+  return file;
+}
+
+// A new note, not written: { file, text }.
+function draftNote(ctx, kind, { name, title = name, project, feature, status, lifecycle, todo, template, touches, destinations }) {
   const file = path.join(itemDir(ctx.vault, kind, project), `${name}.md`);
   const day = today(ctx);
   const model = template ? templates.own(ctx, template, { title }) : null;
@@ -271,14 +286,12 @@ function createNote(ctx, kind, { name, title = name, project, feature, status, l
   }
   if (project) data.project = `[[${projectName(project)}]]`;
   if (todo) data.todo = todo;
+  if (destinations) data.destinations = destinations;
   if (touches) Object.assign(data, { touches: touches.ids, touches_since: touches.since });
   Object.assign(data, { created: day, updated: day });
   let body = model ? model.body : templates.fill(templates.load(ctx.lang, `${kind}.md`), { title, date: day });
   if (status && status !== 'todo') body = restate(ctx, body, kind, status);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  // 'wx': never replace a note that already exists
-  fs.writeFileSync(file, frontmatter.stringify(data, body), { flag: 'wx' });
-  return file;
+  return { file, text: frontmatter.stringify(data, body) };
 }
 
 // Parsed boards of the vault, written back only when their text changed.
@@ -329,20 +342,39 @@ function conflictLine(c) {
   return `${c.board}: "${c.card}" is a card of ${c.project ? `project ${c.project}` : 'no project'}, left as typed — give it another title, or write [[${c.note}]] if you mean that card`;
 }
 
-function syncFromBoard(ctx) {
+// What a sync of the boards with the notes would do, without writing: the counts, every change with its board and line,
+// the cards that say two things of one note, and the files it writes ({ file, before, after }; before null = a new one).
+// `list`, `idx` and `noteOf` are the vault as it would be, for who plans on.
+function planSync(ctx) {
   const res = { statusChanged: 0, notesCreated: 0, cardsAdded: 0, cardsRouted: 0, featureCards: [], conflicts: [] };
-  ctx.boardConflicts = res.conflicts;
   const idx = scanNotes(ctx.vault);
   const list = openBoards(ctx);
   const seen = new Set();
   const routes = [];
+  const changes = [];
+  const known = new Map();
+  const dirty = new Set();
+  const noteOf = (file) => {
+    if (!known.has(file)) {
+      const note = readNote(file);
+      known.set(file, { ...note, before: note.raw, isNew: false });
+    }
+    return known.get(file);
+  };
+  const dataOf = (file) => noteOf(file).data;
+  // where the cards of each note are: two lanes for one note are two answers
+  const lanesOf = new Map();
 
   for (const pb of list) {
+    let at = pb.B.headCount;
     for (const lane of pb.B.lanes) {
       const status = board.laneStatus(lane.title);
+      const first = at + 2;
+      at += lane.lines.length + 1;
       for (const card of board.cards(lane)) {
+        const here = { board: nameOf(pb.file), line: first + card.index, card: card.text };
         let name = card.link;
-        let file = name ? resolveLink(idx, name) : null;
+        let file = name ? resolveLink(idx, name, dataOf) : null;
         // a private note is the user's alone: neither read nor written nor made from a card
         if (isPrivate(file || name || '')) continue;
         // cards in user lanes (Review, the Kanban plugin's Archive…) keep their note: never re-add them elsewhere
@@ -356,7 +388,7 @@ function syncFromBoard(ctx) {
         let meta = '';
         if (!name) {
           // a note made from this text before 0.10 (slashes dropped) is the same note
-          file = lookup(idx, card.text);
+          file = lookup(idx, card.text, dataOf);
           if (file && isPrivate(file)) continue;
           let typed = card.text;
           if (!file) ({ title: typed, meta } = board.splitMeta(card.text));
@@ -370,23 +402,24 @@ function syncFromBoard(ctx) {
           } catch {
             continue;
           }
-          file = file || lookup(idx, typed);
-          if (file && !ITEM_KINDS.includes(kindOf(file, readNote(file).data))) {
+          file = file || lookup(idx, typed, dataOf);
+          if (file && !ITEM_KINDS.includes(kindOf(file, dataOf(file)))) {
             name = `${name} (task)`;
             file = idx.get(lower(name)) || null;
           }
         }
+        let isNew = false;
         if (file) {
-          const kind = kindOf(file, readNote(file).data);
+          const kind = kindOf(file, dataOf(file));
           if (kind === 'feature') {
             res.featureCards.push(nameOf(file));
             continue;
           }
           if (!ITEM_KINDS.includes(kind)) continue;
           // names are one in the vault, but a title typed on a project's own board means that project's work
-          const owner = projectOfNote(file, readNote(file).data);
+          const owner = projectOfNote(file, dataOf(file));
           if (!card.link && pb.project && lower(owner || '') !== lower(pb.project)) {
-            res.conflicts.push({ board: nameOf(pb.file), card: card.text, note: nameOf(file), project: owner });
+            res.conflicts.push({ ...here, note: nameOf(file), project: owner });
             continue;
           }
         } else {
@@ -396,22 +429,29 @@ function syncFromBoard(ctx) {
           } catch {
             continue;
           }
-          file = createNote(ctx, 'task', { name: clean, title: title || clean, project: pb.project, status });
+          const draft = draftNote(ctx, 'task', { name: clean, title: title || clean, project: pb.project, status });
+          file = draft.file;
+          const note = frontmatter.parse(draft.text);
+          known.set(file, { ...note, raw: draft.text, orig: JSON.stringify(note.data), isNew: true });
           idx.set(lower(nameOf(file)), file);
+          isNew = true;
           res.notesCreated++;
         }
         const canon = nameOf(file);
-        const note = readNote(file);
-        const moved = note.data.status !== status;
+        const note = noteOf(file);
+        const project = projectOfNote(file, note.data);
+        const from = note.data.status || null;
+        const moved = from !== status;
         if (moved) res.statusChanged++;
-        if (applyStatus(ctx, note, status)) writeNote(ctx, file, note);
+        if (applyStatus(ctx, note, status)) dirty.add(file);
+        if (isNew || moved) changes.push({ ...here, action: isNew ? 'new-note' : 'status', note: canon, project, from: isNew ? null : from, to: status });
+        lanesOf.set(file, [...(lanesOf.get(file) || []), { ...here, status }]);
         // point the card at the note's real name, keeping any alias or text after the link
         let text = card.link ? card.text.replace(/(?<![@!])\[\[[^\]|#]+/, () => `[[${canon}`) : cardLink(canon, title) + meta;
         if (moved || (!card.link && ctx.publicCards && !board.DATE.test(text))) text = movedText(ctx, text);
         lane.lines[card.index] = board.cardLine({ checked: status === 'completed', text });
         seen.add(lower(canon));
-        const project = projectOfNote(file, note.data);
-        if (pb.project === null && project && boards.isSplit(ctx, project)) routes.push({ from: pb, name: canon, status, project });
+        if (pb.project === null && project && boards.isSplit(ctx, project)) routes.push({ from: pb, name: canon, status, project, here });
       }
     }
   }
@@ -419,24 +459,84 @@ function syncFromBoard(ctx) {
   for (const r of routes) {
     const removed = board.removeCardByLink(r.from.B, r.name);
     if (!removed) continue;
-    board.appendCardLines(board.ensureStatusLane(boardEntry(ctx, list, r.project).B, r.status), removed.lines);
+    const to = boardEntry(ctx, list, r.project);
+    board.appendCardLines(board.ensureStatusLane(to.B, r.status), removed.lines);
+    changes.push({ ...r.here, action: 'other-board', note: r.name, project: r.project, from: r.status, to: r.status, toBoard: nameOf(to.file) });
     res.cardsRouted++;
   }
 
   for (const file of itemFiles(ctx.vault)) {
     const canon = nameOf(file);
     if (seen.has(lower(canon))) continue;
-    const note = readNote(file);
+    const note = noteOf(file);
     const status = note.data.status;
     if (!board.STATUSES.includes(status) || !ITEM_KINDS.includes(kindOf(file, note.data))) continue;
-    const target = boardEntry(ctx, list, projectOfNote(file, note.data));
-    board.appendCard(board.ensureStatusLane(target.B, status), { checked: status === 'completed', text: backText(ctx, canon, note.data.title) });
+    const project = projectOfNote(file, note.data);
+    const target = boardEntry(ctx, list, project);
+    const text = backText(ctx, canon, note.data.title);
+    board.appendCard(board.ensureStatusLane(target.B, status), { checked: status === 'completed', text });
+    changes.push({ board: nameOf(target.file), line: null, card: text, action: 'new-card', note: canon, project, from: null, to: status });
     seen.add(lower(canon));
     res.cardsAdded++;
   }
 
-  saveBoards(list);
-  return res;
+  const ambiguous = [...lanesOf].filter(([, cards]) => new Set(cards.map((c) => c.status)).size > 1).map(([file, cards]) => ({ note: nameOf(file), project: projectOfNote(file, dataOf(file)), cards }));
+  const writes = [];
+  for (const [file, note] of known) {
+    if (note.isNew) writes.push({ file, before: null, after: dirty.has(file) ? noteText(ctx, note) : note.raw });
+    else if (dirty.has(file)) writes.push({ file, before: note.before, after: noteText(ctx, note) });
+  }
+  for (const pb of list) {
+    const after = board.serializeBoard(pb.B);
+    if (after !== pb.text) writes.push({ file: pb.file, before: fs.existsSync(pb.file) ? pb.text : null, after });
+  }
+  return { res, changes, ambiguous, writes, list, idx, noteOf };
+}
+
+// Files as they were: [[file, text]], null for one that was not there. What cannot be put back does not stop the others.
+function putBack(files) {
+  for (const [file, text] of files) {
+    try {
+      if (text === null) fs.rmSync(file, { force: true });
+      else if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text);
+    } catch {}
+  }
+}
+
+// Writes a plan, whole or not at all: a file changed since it was made stops it before the first one.
+function applySync(ctx, plan) {
+  const now = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
+  const stale = plan.writes.find((w) => now(w.file) !== w.before);
+  if (stale) throw Object.assign(new Error('plan-stale'), { file: stale.file, unlisted: stale.before === null });
+  const written = [];
+  try {
+    for (const w of plan.writes) {
+      fs.mkdirSync(path.dirname(w.file), { recursive: true });
+      // before the write: one that fails half way has touched the file too
+      if (w.before !== null) written.push(w);
+      fs.writeFileSync(w.file, w.after, w.before === null ? { flag: 'wx' } : undefined);
+      if (w.before === null) written.push(w);
+    }
+  } catch (e) {
+    putBack(written.map((w) => [w.file, w.before]));
+    throw e;
+  }
+  ctx.boardConflicts = plan.res.conflicts;
+  return plan.res;
+}
+
+// What a preview is of: another board, note or day gives another.
+const planId = (ctx, plan) => crypto.createHash('sha1').update(JSON.stringify(plan.writes.map((w) => [path.relative(ctx.vault, w.file), w.before, w.after]))).digest('hex').slice(0, 10);
+
+function syncFromBoard(ctx) {
+  // Obsidian may save a board between the reading and the writing: planned again on what is there now
+  for (let left = 3; ; left--) {
+    try {
+      return applySync(ctx, planSync(ctx));
+    } catch (e) {
+      if (e.message !== 'plan-stale' || left <= 1) throw e;
+    }
+  }
 }
 
 function afterWrite(ctx) {
@@ -479,14 +579,15 @@ function todoLink(ctx, raw) {
   return `[[${nameOf(file)}#${heading}]]`;
 }
 
-function addItem(ctx, kind, { title, project, feature, status = 'todo', todo, template, touches }) {
+function addItem(ctx, kind, { title, project, feature, status = 'todo', todo, template, touches, destinations = [] }) {
   if (!ITEM_KINDS.includes(kind)) throw new Error('bad-kind');
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
+  const places = destinations.length ? checkDestinations(destinations) : undefined;
   syncFromBoard(ctx);
   const { name, title: text, shortened } = planItem(ctx, kind, { title, project });
   const similar = similarItems(ctx, text);
   const link = todo ? todoLink(ctx, todo) : undefined;
-  const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link, template, touches });
+  const file = createNote(ctx, kind, { name, title: text, project, feature, status, todo: link, template, touches, destinations: places });
   const list = openBoards(ctx);
   board.appendCard(board.ensureStatusLane(boardEntry(ctx, list, project).B, status), { checked: status === 'completed', text: cardText(ctx, name, text) });
   saveBoards(list);
@@ -692,7 +793,8 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   const todo = status === 'completed' ? tickTodo(ctx, note, canon) : {};
   afterWrite(ctx);
   const stage = status === 'completed' ? unproven(note) : null;
-  return { name: canon, file, ...already, ...(stage ? { unproven: stage } : {}), ...todo };
+  const notLive = status === 'completed' ? (destinationsOf(note) || []).filter((d) => d.stage !== 'live') : [];
+  return { name: canon, file, ...already, ...(stage ? { unproven: stage } : {}), ...(notLive.length ? { notLive } : {}), ...todo };
 }
 
 // How far the work of a card is proven: written, built, tested, live. From tested on it needs a proof, kept in the Log.
@@ -703,25 +805,112 @@ const STAGE_WORDS = {
   it: { stage: 'stadio' },
 };
 
-function setStage(ctx, name, stage, { proof } = {}) {
+function setStage(ctx, name, stage, { proof, component, env, revision } = {}) {
   if (!STAGES.includes(stage)) throw new Error('bad-stage');
   const why = String(proof || '').replace(/\s+/g, ' ').trim();
   if (STAGES.indexOf(stage) >= PROVEN && !why) throw Object.assign(new Error('stage-needs-proof'), { stage });
+  if (revision && !/^[^\s()]+$/.test(revision)) throw new Error('bad-revision');
+  // first, or a card only typed on the board would not be found
   syncFromBoard(ctx);
   const { file, note } = requireItem(ctx, name);
+  const placed = component || env || revision || declared(note.data).length;
+  const at = placed ? pickDestination(note, nameOf(file), { component, env }) : null;
   claims.check(ctx.vault, file, ctx.agent, ctx.now || new Date());
-  note.data.stage = stage;
+  if (at) note.data.updated = today(ctx);
+  else note.data.stage = stage;
   writeNote(ctx, file, note);
   const w = STAGE_WORDS[ctx.lang] || STAGE_WORDS.en;
   const lines = fs.readFileSync(file, 'utf8').split('\n');
-  notes.insertInSection(lines, 'Log', `- ${today(ctx)} — ${w.stage}: ${stage}${why ? ` — ${why}` : ''}`);
+  if (at) {
+    const p = PROOFS[ctx.lang] || PROOFS.en;
+    // the section the card has, whatever the vault's language is now
+    const { body } = readNote(file);
+    const section = Object.values(PROOFS).map((x) => x.section).find((s) => sectionOf(body, s)) || p.section;
+    notes.insertInSection(lines, section, `- ${today(ctx)} — ${at} — ${stage}${revision ? ` (${p.revision} ${revision})` : ''}${why ? ` — ${why}` : ''}`);
+  } else notes.insertInSection(lines, 'Log', `- ${today(ctx)} — ${w.stage}: ${stage}${why ? ` — ${why}` : ''}`);
   fs.writeFileSync(file, lines.join('\n'));
   afterWrite(ctx);
-  return { name: nameOf(file), file, stage };
+  return { name: nameOf(file), file, stage, ...(at ? { at, revision: revision || null } : {}) };
+}
+
+// --- a card whose work goes to several places: how far it is proven in each, never as one stage ---
+
+const PROOFS = { en: { section: 'Proofs', revision: 'revision' }, it: { section: 'Prove', revision: 'revisione' } };
+const PROOF_LINE = /^- (\d{4}-\d{2}-\d{2}) — ([^\s@]+@[^\s@]+) — (written|built|tested|live)(?: \((?:revision|revisione) ([^\s()]+)\))?(?: — (.*))?$/;
+
+const declared = (data) => [].concat(data.destinations || []).map(String).filter((d) => /^[^\s@]+@[^\s@]+$/.test(d));
+
+// "api@staging" as said, each once; a card has several or none.
+function checkDestinations(list) {
+  const out = new Map();
+  for (const d of list) {
+    if (!/^[^\s@,]+@[^\s@,]+$/.test(d)) throw Object.assign(new Error('bad-destination'), { said: d });
+    if (!out.has(lower(d))) out.set(lower(d), d);
+  }
+  if (out.size < 2) throw new Error('one-destination');
+  return [...out.values()];
+}
+
+// Where a card's work goes, with the last proof of each: [{ component, env, stage, revision, date, proof, before? }], null
+// for a card that names no places. `before`: a further stage, shown on another revision than the last proof.
+function destinationsOf({ data, body }) {
+  const all = declared(data);
+  if (!all.length) return null;
+  const section = sectionOf(body, PROOFS.en.section) || sectionOf(body, PROOFS.it.section) || '';
+  const proofs = section.split('\n').map((l) => PROOF_LINE.exec(l.trimEnd())).filter(Boolean).map((m) => ({ at: lower(m[2]), stage: m[3], revision: m[4] || null, date: m[1], proof: m[5] || null }));
+  return all.map((d) => {
+    const [component, env] = d.split('@');
+    const own = proofs.filter((p) => p.at === lower(d));
+    const { at, ...last } = own.pop() || { stage: null, revision: null, date: null, proof: null };
+    const rank = (p) => STAGES.indexOf(p.stage);
+    const further = own.filter((p) => p.revision !== last.revision && rank(p) > rank(last)).sort((a, b) => rank(a) - rank(b)).pop();
+    if (further) delete further.at;
+    return { component, env, ...last, ...(further ? { before: further } : {}) };
+  });
+}
+
+const destinationName = (d) => `${d.component}@${d.env}`;
+
+// How far a card is, in a few words: its stage, or each place with its own.
+const stageText = (i) => (i.destinations ? i.destinations.map((d) => `${destinationName(d)} ${d.stage || 'no proof'}`).join(' · ') : i.stage);
+
+// One place on a line, with what shows it.
+function destinationLine(d) {
+  if (!d.stage) return `${destinationName(d)}: no proof`;
+  const was = d.before ? `; ${d.before.stage} was on ${d.before.revision ? `revision ${d.before.revision}` : 'no named revision'}` : '';
+  return `${destinationName(d)}: ${d.stage} (${d.revision ? `revision ${d.revision}, ` : ''}${d.date})${d.proof ? ` — ${d.proof}` : ''}${was}`;
+}
+
+function setDestinations(ctx, name, list) {
+  const destinations = checkDestinations(list);
+  syncFromBoard(ctx);
+  const { file, note } = requireItem(ctx, name);
+  claims.check(ctx.vault, file, ctx.agent, ctx.now || new Date());
+  note.data.destinations = destinations;
+  writeNote(ctx, file, note);
+  afterWrite(ctx);
+  return { name: nameOf(file), file, destinations: destinationsOf(readNote(file)) };
+}
+
+function getDestinations(ctx, name) {
+  const { file, note } = requireItem(ctx, name);
+  return { name: nameOf(file), file, destinations: destinationsOf(note) || [] };
+}
+
+// The declared place a component and an environment name; the environment may be left out when there is one only.
+function pickDestination(note, name, { component, env }) {
+  const all = declared(note.data);
+  if (!all.length) throw Object.assign(new Error('no-destinations'), { name });
+  const fits = all.filter((d) => {
+    const [c, e] = d.split('@');
+    return component && lower(c) === lower(component) && (!env || lower(e) === lower(env));
+  });
+  if (fits.length !== 1) throw Object.assign(new Error('which-destination'), { name, all, fits });
+  return fits[0];
 }
 
 // Closed, but its stage says nobody tried it.
-const unproven = (note) => (STAGES.includes(note.data.stage) && STAGES.indexOf(note.data.stage) < PROVEN ? note.data.stage : null);
+const unproven = (note) => (!declared(note.data).length && STAGES.includes(note.data.stage) && STAGES.indexOf(note.data.stage) < PROVEN ? note.data.stage : null);
 
 function setBlocked(ctx, name, blocked) {
   syncFromBoard(ctx);
@@ -759,13 +948,16 @@ function deleteItem(ctx, name) {
 }
 
 function itemInfo(file) {
-  const { data } = readNote(file);
+  const note = readNote(file);
+  const { data } = note;
+  const destinations = destinationsOf(note);
   return {
     name: nameOf(file),
     kind: kindOf(file, data),
     status: data.status || '',
     blocked: data.blocked === true,
-    stage: STAGES.includes(data.stage) ? data.stage : null,
+    stage: !destinations && STAGES.includes(data.stage) ? data.stage : null,
+    ...(destinations ? { destinations } : {}),
     project: projectOfNote(file, data),
     feature: unwrapLink(data.feature),
     file,
@@ -786,12 +978,15 @@ function listItems(ctx, { kind, status, project, blocked } = {}) {
 
 function sectionOf(body, heading) {
   const lines = body.split('\n');
+  const { fenced, brain } = notes.layout(lines);
+  // a heading in a code block is an example
+  const isHeading = (l, i) => /^#{1,6}\s/.test(l) && !(fenced.has(i) && !brain.has(i));
   const want = lower(heading.trim());
-  const start = lines.findIndex((l) => /^#{1,6}\s/.test(l) && lower(l.replace(/^#+\s+/, '').trim()) === want);
+  const start = lines.findIndex((l, i) => isHeading(l, i) && lower(l.replace(/^#+\s+/, '').trim()) === want);
   if (start < 0) return null;
   const level = /^#+/.exec(lines[start])[0].length;
   let end = start + 1;
-  while (end < lines.length && !(/^#{1,6}\s/.test(lines[end]) && /^#+/.exec(lines[end])[0].length <= level)) end++;
+  while (end < lines.length && !(isHeading(lines[end], end) && /^#+/.exec(lines[end])[0].length <= level)) end++;
   return lines.slice(start, end).join('\n').trimEnd();
 }
 
@@ -806,7 +1001,7 @@ function showNote(ctx, file, { section, maxChars = 4000 } = {}) {
   const bits = [info.name, info.kind];
   if (data.status) bits.push(data.status);
   if (data.lifecycle) bits.push(data.lifecycle);
-  if (info.stage) bits.push(info.stage);
+  if (stageText(info)) bits.push(stageText(info));
   if (info.blocked) bits.push('blocked');
   if (info.project) bits.push(`project ${info.project}`);
   if (info.feature) bits.push(`feature ${info.feature}`);
@@ -828,11 +1023,11 @@ function showItem(ctx, name, opts = {}) {
   return showNote(ctx, file, opts);
 }
 
-function archiveDone(ctx, now = new Date(), days = 14) {
-  syncFromBoard(ctx);
+const planArchive = (ctx) => path.join(ctx.vault, '90_Archive', 'Plan Archive.md');
+
+// The cards closed for more than `days`, on the boards given: [{ pb, file, name }].
+function doneCards(list, idx, noteOf, now, days) {
   const cutoff = now.getTime() - days * 86400000;
-  const idx = scanNotes(ctx.vault);
-  const list = openBoards(ctx);
   const picked = [];
   for (const pb of list) {
     for (const lane of pb.B.lanes) {
@@ -841,13 +1036,20 @@ function archiveDone(ctx, now = new Date(), days = 14) {
       for (const card of board.cards(lane)) {
         const file = card.link && idx.get(lower(card.link));
         if (!file || isPrivate(file)) continue;
-        const done = parseYmd(readNote(file).data.completed_at);
+        const done = parseYmd(noteOf(file).data.completed_at);
         if (done && done.getTime() < cutoff) picked.push({ pb, file, name: nameOf(file) });
       }
     }
   }
+  return picked;
+}
+
+function archiveDone(ctx, now = new Date(), days = 14) {
+  syncFromBoard(ctx);
+  const list = openBoards(ctx);
+  const picked = doneCards(list, scanNotes(ctx.vault), readNote, now, days);
   if (!picked.length) return [];
-  const archFile = path.join(ctx.vault, '90_Archive', 'Plan Archive.md');
+  const archFile = planArchive(ctx);
   const archText = fs.existsSync(archFile) ? fs.readFileSync(archFile, 'utf8') : board.emptyArchiveBoard();
   const arch = board.parseBoard(archText);
   for (const p of picked) {
@@ -865,6 +1067,6 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 module.exports = {
   hasStockState,
   KINDS, ITEM_KINDS, planItem, planNote, addNote, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
-  kindOf, projectOfNote, syncFromBoard, conflictLine, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, STAGES, setBlocked, deleteItem, listItems, showItem,
+  kindOf, projectOfNote, planSync, applySync, putBack, openBoards, planId, doneCards, planArchive, syncFromBoard, conflictLine, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, setDestinations, getDestinations, destinationsOf, destinationName, destinationLine, stageText, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

@@ -236,20 +236,56 @@ function holes(graph, settings) {
 
 // The connections of the shortest way from a to b, or null.
 function shortest(graph, a, b) {
-  const outs = group(graph.edges.filter(on), 'from');
-  const came = new Map([[a, null]]);
-  const queue = [a];
-  for (let i = 0; i < queue.length && !came.has(b); i++) {
-    for (const e of outs.get(queue[i]) || []) {
-      if (came.has(e.to)) continue;
-      came.set(e.to, e);
-      queue.push(e.to);
-    }
-  }
-  if (!came.has(b)) return null;
+  const found = spread(graph.edges.filter(on), a);
+  return found.has(b) ? wayTo(found, b) : null;
+}
+
+// Every node the connections lead to from one, nearest first: id → { e, far }, the last connection of a shortest way and
+// how many it has.
+function spread(edges, id) {
+  const outs = group(edges, 'from');
+  const found = new Map([[id, { e: null, far: 0 }]]);
+  for (const [at, { far }] of found) for (const e of outs.get(at) || []) if (!found.has(e.to)) found.set(e.to, { e, far: far + 1 });
+  return found;
+}
+
+function wayTo(found, id) {
   const way = [];
-  for (let e = came.get(b); e; e = came.get(e.from)) way.unshift(e);
+  for (let { e } = found.get(id); e; ({ e } = found.get(e.from))) way.unshift(e);
   return way;
+}
+
+// What a change to a node may reach, from what gives to what is given, within `depth` connections: `sure` by certain
+// ones only (also when a guess is a shorter way), `guessed` the rest, `beyond` how many are further away.
+function impact(graph, id, depth = 3) {
+  const edges = graph.edges.filter(on);
+  const certain = spread(edges.filter((e) => e.sure !== false), id);
+  const any = spread(edges, id);
+  const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+  const out = { sure: [], guessed: [], beyond: 0 };
+  for (const [to, { far }] of any) {
+    if (to === id) continue;
+    const sure = certain.has(to);
+    if (far > depth) out.beyond++;
+    else out[sure ? 'sure' : 'guessed'].push({ ...nodes.get(to), path: wayTo(sure ? certain : any, to) });
+  }
+  for (const k of ['sure', 'guessed']) out[k].sort((a, b) => a.path.length - b.path.length);
+  return out;
+}
+
+// What the notes tie to the nodes of a project: id → { rules, cards, questions }, the ones still open.
+function tied(ctx, project, graph) {
+  const tasks = require('./tasks');
+  const rules = require('./registers').list(ctx, 'rules', { project }).filter((r) => r.link);
+  const cards = tasks.listItems(ctx, { project }).filter((i) => !['completed', 'discarded'].includes(i.status)).map((i) => ({ name: i.name, touches: [].concat(tasks.readNote(i.file).data.touches || []).map(String) }));
+  // "<id>.<value> = …": the longest id that fits, an id may hold dots itself
+  const nodeOf = (about) => graph.nodes.map((n) => n.id).filter((id) => about.startsWith(`${id}.`)).sort((a, b) => b.length - a.length)[0];
+  const questions = require('./questions').list(ctx).filter((q) => q.about && lower(q.project || '') === lower(project)).map((q) => ({ text: q.text, to: q.to, node: nodeOf(q.about) }));
+  return (id) => ({
+    rules: rules.filter((r) => r.link.startsWith(`${id} -> `) || r.link.endsWith(` -> ${id}`)).map((r) => ({ n: r.n, text: r.text })),
+    cards: cards.filter((c) => c.touches.includes(id)).map((c) => c.name),
+    questions: questions.filter((q) => q.node === id).map(({ text, to }) => ({ text, to })),
+  });
 }
 
 // The nodes within `depth` connections of one, in either direction, and the connections among them.
@@ -406,4 +442,4 @@ function compared(graph, about) {
   return { key, was, now: valueOf(graph, key) };
 }
 
-module.exports = { buildsDir, dirOf, KEEP, runReader, compared, normalize, builds, build, latest, earlier, load, find, label, place, on, reachable, holes, shortest, near, mermaid, diff, diffLines, parseLink, brokenRules, valueOf };
+module.exports = { buildsDir, dirOf, KEEP, runReader, compared, normalize, builds, build, latest, earlier, load, find, label, place, on, reachable, holes, shortest, impact, tied, near, mermaid, diff, diffLines, parseLink, brokenRules, valueOf };

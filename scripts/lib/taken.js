@@ -48,6 +48,39 @@ function take(vault, note, sid, now = new Date()) {
   write(vault, data);
 }
 
+// Whether a session may start on a card, before it is touched → { file, note, old }: `old`, who it is taken from.
+function look(ctx, name, sid, { now = new Date(), force = false } = {}) {
+  const tasks = require('./tasks');
+  let file = tasks.findNote(ctx.vault, name);
+  if (!file) {
+    // a card typed on the board has no note until a sync
+    tasks.syncFromBoard(ctx);
+    file = tasks.findNote(ctx.vault, name);
+  }
+  if (!file) throw tasks.notFound(ctx.vault, name);
+  const note = tasks.readNote(file);
+  const kind = tasks.kindOf(file, note.data);
+  if (!tasks.ITEM_KINDS.includes(kind)) throw new Error('not-an-item');
+  const { status } = note.data;
+  if (status === 'completed' || status === 'discarded') throw Object.assign(new Error('card-closed'), { name: path.basename(file, '.md'), kind, status, at: note.data.completed_at });
+  // a card that is not in progress is nobody's, whatever was written before
+  return { file, note, old: status === 'in-progress' ? check(ctx.vault, file, sid, { now, force }) : null };
+}
+
+// A session starts on a card: in progress, and its own.
+function start(ctx, name, sid, { now = new Date(), force = false } = {}) {
+  const { file, note, old } = look(ctx, name, sid, { now, force });
+  const going = note.data.status === 'in-progress';
+  const r = going ? { name: path.basename(file, '.md'), file } : require('./tasks').moveItem(ctx, name, 'in-progress');
+  if (!going) drop(ctx.vault, r.file, now);
+  take(ctx.vault, r.file, sid, now);
+  state.markCliWrite(ctx.vault, sid, now);
+  return { name: r.name, file: r.file, old };
+}
+
+// The last sign of life (ms) of a session known by its short name, 0 when nothing is left of it.
+const seenByName = (vault, short) => Math.max(0, ...[...state.lastSeen(vault)].filter(([key]) => shortId(key) === short).map(([, at]) => at));
+
 // The card left the work in progress: nobody holds it. Returns who did.
 function drop(vault, note, now = new Date()) {
   const h = holder(vault, note, now);
@@ -84,4 +117,4 @@ function byOthers(vault, sid, now = new Date()) {
   return new Map(Object.entries(read(vault)).filter(([, c]) => c.session !== sid && now.getTime() - (seen.get(state.safeSid(c.session)) || 0) < state.LIVE_MS).map(([k, c]) => [k, shortId(c.session)]));
 }
 
-module.exports = { check, take, drop, holder, sessions, byOthers, keyOf };
+module.exports = { fileOf, look, start, seenByName, check, take, drop, holder, sessions, byOthers, keyOf };

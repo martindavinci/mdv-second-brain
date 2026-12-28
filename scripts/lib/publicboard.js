@@ -107,6 +107,8 @@ function noteReader(ctx) {
   return (link) => {
     const file = link && tasks.resolveLink(idx, link);
     if (!file) return null;
+    // a private note is not opened: its folder says whose it is
+    if (isPrivate(file)) return { data: {}, tags: [], project: tasks.projectOfNote(file, {}) };
     if (!seen.has(file)) {
       const { data, body } = tasks.readNote(file);
       seen.set(file, { data, tags: [...strings(data.tags), ...strings(data.tag), ...tagsOf(body || '')], project: tasks.projectOfNote(file, data) });
@@ -117,7 +119,7 @@ function noteReader(ctx) {
 
 // The lanes and cards that may be published: of one project (its own board, and its cards on the main one) or of the
 // whole workspace (every board, lanes with the same name together). `hidden` counts the cards left out.
-function collect(ctx, { project = null, settings: s = DEFAULTS, read = noteReader(ctx) } = {}) {
+function collect(ctx, { project = null, settings: s = DEFAULTS, read = noteReader(ctx), onHidden = () => {} } = {}) {
   const want = project ? lower(projectName(project)) : null;
   const lanes = new Map();
   let hidden = 0;
@@ -140,6 +142,7 @@ function collect(ctx, { project = null, settings: s = DEFAULTS, read = noteReade
         const all = [...tagsOf(lane.lines.slice(c.index, board.cardSpan(lane, c.index)).join('\n')), ...(note ? note.tags : [])];
         if (skipLane || (c.link && isPrivate(c.link)) || unwrapLink(data.distils) || all.some((t) => covers(s.skipTags, t))) {
           hidden++;
+          onHidden(c);
           continue;
         }
         const card = { ...parseCard(c.text), checked: c.checked, at: i + 1 };
@@ -238,6 +241,75 @@ const cardSig = (lane, c) => sha([lane.name, c.title, c.text, c.date, c.tags]);
 // what others see of the board, whatever the page's look
 const fingerprint = (lanes) => ({ hash: sha(lanes.map((l) => [l.name, l.cards.map((c) => cardSig(l, c))])), cards: lanes.flatMap((l) => l.cards.map((c) => cardSig(l, c))) });
 
+// The cards that point to a note, by a name of ours for it: what tells a card that moved or changed from a new one. Kept
+// only in .brain/. A note with two cards on the page has none: which is which cannot be said.
+function refsOf(lanes) {
+  const out = new Map();
+  for (const l of lanes) {
+    for (const c of l.cards) {
+      const ref = refOf(c);
+      if (ref) out.set(ref, out.has(ref) ? null : { sig: cardSig(l, c), lane: l.name, text: sha([c.title, c.text, c.tags]) });
+    }
+  }
+  return Object.fromEntries([...out].filter(([, r]) => r));
+}
+const refOfName = (name) => sha(lower(name));
+const refOf = (c) => (c.link ? refOfName(c.link.split('/').pop()) : null);
+
+// The board as it is now against the page published at `target`. Reads only; a card that is not shown any more is a
+// number, never a name.
+function diff(ctx, { project = null, settings: s, target }) {
+  const { lanes } = collect(ctx, { project, settings: s });
+  const all = scopeOf(ctx.vault, project).published || {};
+  const where = target || Object.keys(all)[0] || 'artifact';
+  if (!target && Object.keys(all).length > 1) throw Object.assign(new Error('which-target'), { targets: Object.keys(all) });
+  const old = all[where] || null;
+  const left = new Map();
+  for (const sig of old ? old.cards : []) left.set(sig, (left.get(sig) || 0) + 1);
+  const use = (sig) => left.get(sig) > 0 && left.set(sig, left.get(sig) - 1);
+  const name = (l, c) => (looksSecret(c) ? placeOf(l, c) : c.title || c.link || '(empty)');
+  const fresh = lanes.flatMap((l) => l.cards.map((c) => ({ l, c }))).filter(({ l, c }) => !use(cardSig(l, c)));
+  const now = refsOf(lanes);
+  const out = { target: where, published: old ? { at: old.at, slug: old.slug, version: old.version } : null, certain: !old || !!old.refs, added: [], moved: [], changed: [] };
+  for (const { l, c } of fresh) {
+    const ref = refOf(c);
+    const was = ref && now[ref] && old && (old.refs || {})[ref];
+    if (!was || !use(was.sig)) out.added.push({ card: name(l, c), column: l.name });
+    else if (was.lane !== l.name) out.moved.push({ card: name(l, c), from: was.lane, to: l.name, ...(was.text !== now[ref].text ? { changed: true } : {}) });
+    else out.changed.push({ card: name(l, c), column: l.name });
+  }
+  out.removed = [...left.values()].reduce((a, b) => a + b, 0);
+  const was = old && old.columns;
+  out.columns = { added: was ? lanes.map((l) => l.name).filter((n) => !was.includes(n)) : [], removed: was ? was.filter((n) => !lanes.some((l) => l.name === n)).length : 0 };
+  out.same = !!old && old.hash === fingerprint(lanes).hash;
+  return { ...out, lint: lint(lanes, s) };
+}
+
+// For the check of what may be seen: the cards shown, how many are hidden, how many look like a secret, how many of the
+// hidden ones a published page still shows, and the pages that cannot tell.
+// `wentPrivate`: the names private notes had before, which a page may have been published with.
+function visibility(ctx, s, wentPrivate = []) {
+  const read = noteReader(ctx);
+  const past = wentPrivate.map(refOfName);
+  const { lanes, hidden } = collect(ctx, { settings: s, read });
+  const shown = lanes.flatMap((l) => l.cards);
+  let stillPublished = 0;
+  let unknown = 0;
+  for (const x of Object.values(readStore(ctx.vault).scopes)) {
+    const pages = Object.values(x.published || {});
+    if (!pages.length) continue;
+    const gone = new Set(past);
+    collect(ctx, { project: x.project, settings: s, read, onHidden: (c) => c.link && gone.add(refOf(c)) });
+    for (const p of pages) {
+      if (!p.refs) unknown++;
+      else stillPublished += Object.keys(p.refs).filter((r) => gone.has(r)).length;
+    }
+  }
+  return { shown, hidden, secrets: shown.filter(looksSecret).length, stillPublished, unknown };
+}
+
+const anyPublished = (vault) => Object.values(readStore(vault).scopes).some((x) => places(x).length);
+
 // Writes the page and remembers what it holds; `published` becomes true only through markPublished.
 function writePage(ctx, { project = null, settings: s, title, file, now = new Date() }) {
   const { lanes, hidden, colors } = collect(ctx, { project, settings: s });
@@ -270,7 +342,7 @@ function writePage(ctx, { project = null, settings: s, title, file, now = new Da
   fs.writeFileSync(out, html);
   updateScope(ctx.vault, project, (x) => {
     if (title) x.title = title;
-    x.made = { ...fingerprint(lanes), at: now.toISOString() };
+    x.made = { ...fingerprint(lanes), refs: refsOf(lanes), columns: lanes.map((l) => l.name), at: now.toISOString() };
   });
   return { project: project ? projectName(project) : null, file: out, title: shown, published: places(scope), counts: Object.fromEntries(lanes.map((l) => [l.name, l.cards.length])), hidden, lint: lint(lanes, s) };
 }
@@ -293,7 +365,7 @@ function markPublished(vault, project, { target = 'artifact', slug, version = nu
     if (key !== scopeKey(project) && p && p.slug === slug) throw Object.assign(new Error('public-page-taken'), { slug, project: x.project });
   }
   updateScope(vault, project, (x) => {
-    x.published = { ...(x.published || {}), [target]: { slug, version, url: url || known(x, target, slug), at: now.toISOString(), hash: x.made.hash, cards: x.made.cards } };
+    x.published = { ...(x.published || {}), [target]: { slug, version, url: url || known(x, target, slug), at: now.toISOString(), hash: x.made.hash, cards: x.made.cards, ...(x.made.refs ? { refs: x.made.refs, columns: x.made.columns } : {}) } };
   });
   const p = scopeOf(vault, project).published[target];
   return { target, slug, version, url: p.url, at: p.at };
@@ -344,4 +416,4 @@ function reminder(cfg, ws, ctx) {
   }
 }
 
-module.exports = { DEFAULTS, CHECKS, settings, parseCard, collect, lintCard, lint, toFix, writePage, markPublished, forget, renameScope, scopeFlag, reminder };
+module.exports = { DEFAULTS, CHECKS, settings, parseCard, collect, lintCard, lint, toFix, diff, visibility, anyPublished, writePage, markPublished, forget, renameScope, scopeFlag, reminder };

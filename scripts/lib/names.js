@@ -43,7 +43,10 @@ const hardCutName = (title) => clean(title, '-');
 const legacyNoteName = (title) => clean(title, '');
 
 // `<note>.local.md` holds the user's private prose: never in git, and nothing the plugin does by itself reads it.
-const isPrivate = (name) => /\.local(?:\.md)?$/.test(name);
+// `f`: a name or a path. In the archive so are the log taken out of one and its second copy, which versions up to 0.16.0
+// made there; elsewhere those names are of ordinary notes.
+const isLeftover = (f) => /(?:^|[\\/])90_Archive[\\/](?:.*[\\/])?[^\\/]*\.local(?: — Log| \(\d+\))(?:\.md)?$/.test(f);
+const isPrivate = (f) => /\.local(?:\.md)?$/.test(f) || isLeftover(f);
 
 // The title as the user wrote it, shown in the note and on the card.
 function titleText(title) {
@@ -104,4 +107,4 @@ function parseYmd(s) {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
 }
 
-module.exports = { RESERVED, noteName, isPrivate, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd, nearest };
+module.exports = { RESERVED, noteName, isPrivate, isLeftover, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd, nearest };

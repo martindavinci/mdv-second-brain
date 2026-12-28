@@ -84,7 +84,7 @@ function projectBlock({ project, projectNoteExists, relatedHints, inProgress, st
   const items = (inProgress || []).slice().sort((a, b) => (b.project === project) - (a.project === project));
   if (items.length) {
     lines.push('In Progress:');
-    for (const i of items.slice(0, MAX_ITEMS)) lines.push(clip(`- ${i.name}${i.project && i.project !== project ? ` (${i.project})` : ''}${i.blocked ? ' 🔒' : ''}${i.stage ? ` [${i.stage}]` : ''}${i.session ? ` [session ${i.session}]` : ''}${i.state ? ` — ${i.state}` : ''}`, 160));
+    for (const i of items.slice(0, MAX_ITEMS)) lines.push(clip(`- ${i.name}${i.project && i.project !== project ? ` (${i.project})` : ''}${i.blocked ? ' 🔒' : ''}${require('./tasks').stageText(i) ? ` [${require('./tasks').stageText(i)}]` : ''}${i.session ? ` [session ${i.session}]` : ''}${i.state ? ` — ${i.state}` : ''}`, 160));
     if (items.length > MAX_ITEMS) lines.push(`+${items.length - MAX_ITEMS} more (\`task list --status in-progress\`)`);
   }
   return lines.join('\n');

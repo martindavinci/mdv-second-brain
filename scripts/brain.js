@@ -15,7 +15,7 @@ const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
 
 const usage = require('./lib/usage');
 
-const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed', 'all', 'force', 'off', 'forget', 'undistilled', 'reports', 'by-session', 'urgent', 'placeholder', 'placeholders', 'due']);
+const BOOL = new Set(['help', 'json', 'yes', 'blocked', 'open', 'quick', 'apply', 'archive', 'plan', 'here', 'config-here', 'remove', 'dry-run', 'fix', 'day', 'week', 'month', 'refresh', 'remote', 'quiet', 'no-feed', 'all', 'force', 'off', 'forget', 'undistilled', 'reports', 'by-session', 'urgent', 'placeholder', 'placeholders', 'due', 'explain', 'receipt', 'visibility']);
 // commands that only read: nothing to put on the session's list of files
 const READS = new Set(['list', 'show', 'get', 'export', 'lint', 'claims']);
 const GIT_MODES = ['per-workspace', 'single', 'none', 'host'];
@@ -99,22 +99,20 @@ function ensure(env, name, language, repair = false) {
   }
 }
 
-function workspaceCtx(env) {
+function chosen(env) {
   const { cfg, flags, cwd } = env;
-  let name = str(flags.workspace);
-  if (!name) {
-    const r = resolveWorkspace(cfg, cwd);
-    if (r.status === 'mapped') name = r.name;
-    else {
-      const { sid } = sessionOf(flags);
-      const idx = sid && state.readIndex(stateDirOf(env), sid);
-      if (idx && !idx.detached && idx.origin) name = idx.origin;
-    }
-    if (!name) throw new CliError(2, 'not in a workspace: run brain init');
-  }
-  if (!cfg.workspaces[name]) throw new CliError(2, `unknown workspace: ${name}`);
-  ensure(env, name);
+  const c = require('./lib/where').choose(cfg, { cwd, name: str(flags.workspace), sid: sessionOf(flags).sid, stateDir: stateDirOf(env) });
+  if (c.name && !cfg.workspaces[c.name]) throw new CliError(2, `unknown workspace: ${c.name}`);
+  return c;
+}
+
+function workspaceCtx(env) {
+  const { cfg, flags } = env;
+  const { name } = chosen(env);
+  if (!name) throw new CliError(2, 'not in a workspace: run brain init');
   const v = config.vaultPathFor(cfg, name);
+  if (!env.readOnly) ensure(env, name);
+  else if (!fs.existsSync(path.join(v, '.brain', 'initialized'))) throw new CliError(2, 'this workspace has no vault yet: nothing to look at');
   return {
     name,
     ctx: { ws: name, ...(env.now ? { now: env.now } : {}), vault: v, boardFile: path.join(v, config.boardPathFor(cfg, name)), lang: vault.languageFor(cfg, name) || 'en', sid: sessionOf(flags).sid, budgets: cfg.budgets, agent: str(flags.agent), publicCards: !!cfg.workspaces[name].publicBoard && !cfg.workspaces[name].publicBoard.off },
@@ -154,7 +152,7 @@ function routingWarning(env, ws) {
 
 // What a move did: the lane, a card moved alone, the checkbox ticked (or why none was) in the linked note section.
 function moveReport(r, status) {
-  const lines = [`${r.already ? `${r.name}: already ${status}${r.since ? ` (${r.since})` : ''}` : `${r.name} → ${status}`}${r.unproven ? ` (stage ${r.unproven}: nothing says it was tried; brain task stage "${r.name}" tested --proof "<proof>")` : ''}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
+  const lines = [`${r.already ? `${r.name}: already ${status}${r.since ? ` (${r.since})` : ''}` : `${r.name} → ${status}`}${r.unproven ? ` (stage ${r.unproven}: nothing says it was tried; brain task stage "${r.name}" tested --proof "<proof>")` : ''}${r.notLive ? ` (not live: ${r.notLive.map((d) => `${tasks.destinationName(d)} (${d.stage || 'no proof'})`).join(', ')})` : ''}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
   if (r.ticked) lines.push(`ticked in ${r.ticked.note}#${r.ticked.heading}: ${r.ticked.line}`);
   if (r.todoOpen) {
     const t = r.todoOpen;
@@ -215,7 +213,7 @@ function cmdItems(env, kind, sub, args) {
       }
       const r = kind === 'feature'
         ? tasks.addFeature(ctx, { title, project, lifecycle: str(flags.lifecycle) })
-        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo), template: str(flags.template), touches: touchesOf(ctx, project, list(flags.touches)) });
+        : tasks.addItem(ctx, kind, { title, project, feature: str(flags.feature), status: str(flags.status) || 'todo', todo: str(flags.todo), template: str(flags.template), touches: touchesOf(ctx, project, list(flags.touches)), destinations: list(flags.destination) });
       const kept = r.title && r.title !== r.name ? `\nname: ${r.name} (${r.shortened ? 'shortened to fit a file name; ' : ''}title kept: ${r.title})` : '';
       const similar = r.similar && r.similar.length ? `\nsimilar: ${r.similar.map((s) => `"${s.name}" [${s.status}]`).join(', ')} — if it is the same work, keep one: brain ${kind} discard "${r.name}" --reason "double"` : '';
       const warning = routingWarning(env, ws);
@@ -224,7 +222,7 @@ function cmdItems(env, kind, sub, args) {
     case 'list': {
       if (kind === 'feature') throw new CliError(2, 'use: brain search <text> --type feature');
       const items = tasks.listItems(ctx, { kind, status: str(flags.status), project: str(flags.project), blocked: flags.blocked ? true : undefined });
-      return out(env, items, items.length ? items.map((i) => `- ${i.name} [${i.status}${i.stage ? ` · ${i.stage}` : ''}]${i.blocked ? ' 🔒' : ''}${i.project ? ` (${i.project})` : ''}`).join('\n') : 'nothing');
+      return out(env, items, items.length ? items.map((i) => `- ${i.name} [${i.status}${tasks.stageText(i) ? ` · ${tasks.stageText(i)}` : ''}]${i.blocked ? ' 🔒' : ''}${i.project ? ` (${i.project})` : ''}`).join('\n') : 'nothing');
     }
     case 'show': {
       const max = Number(str(flags['max-chars']) || 4000);
@@ -247,26 +245,18 @@ function cmdItems(env, kind, sub, args) {
       if (!ctx.sid) throw new CliError(2, `${kind} take needs --session <id>`);
       const now = env.now || new Date();
       const { shortId } = require('./lib/daily');
-      const file = tasks.findNote(ctx.vault, itemName());
-      if (!file) throw tasks.notFound(ctx.vault, itemName());
-      const note = tasks.readNote(file);
-      if (!tasks.ITEM_KINDS.includes(tasks.kindOf(file, note.data))) throw new Error('not-an-item');
-      const taken = require('./lib/taken');
-      const name = path.basename(file, '.md');
-      const { status } = note.data;
-      if (status === 'completed' || status === 'discarded') throw new CliError(2, `${name} is ${status}${note.data.completed_at ? ` since ${note.data.completed_at}` : ''}: to work on it again, first brain ${kind} move "${name}" in-progress`);
-      // a card that is not in progress is nobody's, whatever was written before
-      const old = status === 'in-progress' ? taken.check(ctx.vault, file, ctx.sid, { now, force: !!flags.force }) : null;
-      const r = status === 'in-progress' ? { name, file } : tasks.moveItem(ctx, itemName(), 'in-progress');
-      if (status !== 'in-progress') taken.drop(ctx.vault, r.file, now);
-      taken.take(ctx.vault, r.file, ctx.sid, now);
-      state.markCliWrite(ctx.vault, ctx.sid, now);
+      const { old, ...r } = require('./lib/taken').start(ctx, itemName(), ctx.sid, { now, force: !!flags.force });
       const said = !old ? '' : old.live ? ` (it was session ${shortId(old.session)}'s: tell that session)` : ` (it was session ${shortId(old.session)}'s, silent since ${old.seen ? hhmmOf(old.seen, now) : 'long ago'})`;
       return out(env, { name: r.name, file: r.file, session: ctx.sid, ...(old ? { from: old.session } : {}) }, `taken: ${r.name}${said}`);
     }
     case 'stage': {
-      const r = tasks.setStage(ctx, itemName(), requireArg(args[1], 'stage'), { proof: str(flags.proof) });
-      return out(env, r, `${r.name}: ${r.stage}`);
+      for (const f of ['component', 'env', 'revision']) if (f in flags) requireArg(str(flags[f]), `--${f} <name>`);
+      const r = tasks.setStage(ctx, itemName(), requireArg(args[1], 'stage'), { proof: str(flags.proof), component: str(flags.component), env: str(flags.env), revision: str(flags.revision) });
+      return out(env, r, `${r.name}: ${r.at ? `${r.at} ` : ''}${r.stage}${r.revision ? ` (revision ${r.revision})` : ''}`);
+    }
+    case 'destinations': {
+      const r = args.length > 1 ? tasks.setDestinations(ctx, itemName(), args.slice(1)) : tasks.getDestinations(ctx, itemName());
+      return out(env, r, [r.name, ...(r.destinations.length ? r.destinations.map((d) => `- ${tasks.destinationLine(d)}`) : ['no destinations: one stage for the whole card'])].join('\n'));
     }
     case 'block':
     case 'unblock': {
@@ -279,7 +269,23 @@ function cmdItems(env, kind, sub, args) {
       return out(env, { archived: dest }, `archived: ${rel(ctx, dest)}`);
     }
     case 'sync': {
-      const r = tasks.syncFromBoard(ctx);
+      if (flags['dry-run']) {
+        const p = tasks.planSync(ctx);
+        if ('project' in flags) requireArg(str(flags.project), '--project <p>');
+        const want = str(flags.project) && projectName(str(flags.project)).toLowerCase();
+        const mine = (x) => !want || (x.project || '').toLowerCase() === want;
+        const { featureCards, conflicts, ...counts } = p.res;
+        const plan = { dryRun: true, id: tasks.planId(ctx, p), ...counts, changes: p.changes.filter(mine), elsewhere: p.changes.filter((c) => !mine(c)).length, ambiguous: p.ambiguous.filter(mine), conflicts: conflicts.filter((c) => mine(c) || (want && c.board.toLowerCase() === `${want} plan`)), files: p.writes.map((w) => rel(ctx, w.file)) };
+        return out(env, plan, syncPlanLines(plan).join('\n'));
+      }
+      if ('project' in flags) throw new CliError(2, '--project goes with --dry-run: a sync takes every board');
+      let r;
+      if ('expect' in flags) {
+        // the plan that is compared is the one that is written
+        const p = tasks.planSync(ctx);
+        if (requireArg(str(flags.expect), '--expect <id>') !== tasks.planId(ctx, p)) throw new CliError(7, 'nothing written: the boards or the notes changed since that preview, look at it again (brain task sync --dry-run)');
+        r = tasks.applySync(ctx, p);
+      } else r = tasks.syncFromBoard(ctx);
       require('./lib/indexes').rebuildIndexes(ctx);
       state.markCliWrite(ctx.vault, ctx.sid);
       return out(env, r, `synced: ${r.statusChanged} status, ${r.notesCreated} notes, ${r.cardsAdded} cards, ${r.cardsRouted} routed${r.featureCards.length ? `; cards on features (turn them into tasks): ${r.featureCards.join(', ')}` : ''}${r.conflicts.map((c) => `\n${tasks.conflictLine(c)}`).join('')}`);
@@ -287,6 +293,22 @@ function cmdItems(env, kind, sub, args) {
     default:
       throw new CliError(2, `unknown ${kind} command: ${sub || '(none)'}`);
   }
+}
+
+const SAID = {
+  'new-note': (c) => `new note, ${c.to}`,
+  status: (c) => `${c.from || 'no status'} → ${c.to}`,
+  'other-board': (c) => `to ${c.toBoard}`,
+  'new-card': (c) => `its note has no card: one in ${c.to}`,
+};
+function syncPlanLines(p) {
+  const at = (c) => `${c.board}${c.line ? `:${c.line}` : ''}`;
+  return [
+    p.changes.length ? `would change (nothing written; the same with --expect ${p.id}):` : p.elsewhere ? `nothing to change for this project; ${p.elsewhere} for others` : p.files.length ? `no card changes; written again in the usual form: ${p.files.join(', ')}` : 'nothing to change',
+    ...p.changes.map((c) => `- ${at(c)} ${c.card}${c.project ? ` (${c.project})` : ''}: ${SAID[c.action](c)}`),
+    ...p.ambiguous.map((a) => `two answers for ${a.note}, the last one counts: ${a.cards.map((c) => `${at(c)} ${c.status}`).join(', ')}`),
+    ...p.conflicts.map(tasks.conflictLine),
+  ];
 }
 
 function defaultName(dir) {
@@ -676,6 +698,23 @@ function cmdBoard(env, sub) {
       const found = pub.lint(pub.collect(ctx, { project, settings: s }).lanes, s);
       return out(env, found, found.length ? fix(found).join('\n') : `nothing to fix (${scope})`);
     }
+    case 'diff': {
+      const d = pub.diff(ctx, { project, settings: s, target: str(flags.target) });
+      const none = !d.added.length && !d.moved.length && !d.changed.length && !d.removed && !d.columns.added.length && !d.columns.removed;
+      const head = d.published ? `against ${d.target}, published ${hhmmOf(d.published.at, now)} (${scope}, nothing written)` : `never published on ${d.target}${none ? '' : ': every card is new'} (${scope}, nothing written)`;
+      return out(env, d, [
+        head,
+        ...(none ? [!d.published ? 'no cards to show' : d.same ? 'nothing changed' : 'only the order of the cards or of the columns changed'] : []),
+        ...d.added.map((c) => `+ ${c.card} (${c.column})`),
+        ...d.moved.map((c) => `> ${c.card}: ${c.from} → ${c.to}${c.changed ? ', text changed' : ''}`),
+        ...d.changed.map((c) => `~ ${c.card} (${c.column})`),
+        ...d.columns.added.map((c) => `+ column ${c}`),
+        ...(d.columns.removed ? [`columns no longer there: ${d.columns.removed}`] : []),
+        ...(d.removed ? [`no longer there: ${d.removed}`] : []),
+        ...(d.certain ? [] : ['published before moves were kept: a card that moved or changed counts as one new and one gone']),
+        ...(d.lint.length ? fix(d.lint) : []),
+      ].join('\n'));
+    }
     case 'published': {
       if (flags.forget) {
         const had = pub.forget(ctx.vault, project, str(flags.target));
@@ -908,10 +947,20 @@ function cmdHandoff(env, sub, args) {
     }
     case 'list': {
       const all = papers.list(ctx, 'handoff', { project: str(flags.project), pending: !flags.all });
-      return out(env, all, all.map((h) => `- ${h.name}${h.project ? ` (${h.project})` : ''} — ${h.date}${h.session ? `, session ${h.session}` : ''}${h.to ? `, for ${h.to}` : ''}${h.status === 'done' ? ', done' : ''}`).join('\n') || (flags.all ? 'no hand-offs' : 'no hand-offs waiting'));
+      return out(env, all, all.map((h) => `- ${h.name}${h.project ? ` (${h.project})` : ''} — ${h.date}${h.session ? `, session ${h.session}` : ''}${h.to ? `, for ${h.to}` : ''}${h.status === 'done' ? ', done' : h.status === 'accepted' ? `, accepted by session ${h.acceptedBy}${h.task ? ` with ${h.task}` : ''}` : ''}`).join('\n') || (flags.all ? 'no hand-offs' : 'no hand-offs waiting'));
+    }
+    case 'accept': {
+      if (!ctx.sid) throw new CliError(2, 'hand-off accept needs --session <id>');
+      const card = 'task' in flags ? requireArg(str(flags.task), '--task "<card>"') : undefined;
+      const r = papers.accept(ctx, requireArg(args.join(' '), 'hand-off name'), { card, force: !!flags.force });
+      return out(env, r, `accepted: ${r.name}${r.card ? `, with the card ${r.card}` : ''}${r.from ? ` (it was session ${r.from}'s)` : ''}${r.dropped ? ` (nobody holds ${r.dropped} now; it stays in progress)` : ''}`);
+    }
+    case 'release': {
+      const r = papers.release(ctx, requireArg(args.join(' '), 'hand-off name'), { force: !!flags.force });
+      return out(env, r, `given back: ${r.name}${r.card ? ` (nobody holds ${r.card} now; it stays in progress)` : ''}`);
     }
     default: {
-      const r = papers.answer(ctx, requireArg(args.join(' '), 'hand-off name'), requireArg(str(flags.answer), '--answer "<what was done>"'));
+      const r = papers.answer(ctx, requireArg(args.join(' '), 'hand-off name'), requireArg(str(flags.answer), '--answer "<what was done>"'), { force: !!flags.force });
       return out(env, r, `answered: ${r.name}`);
     }
   }
@@ -1085,6 +1134,27 @@ function cmdGraph(env, sub, args) {
       const head = `${title(n)}${graph.place(n) ? ` — ${graph.place(n)}` : ''} — ${n.missing ? 'named but not defined' : state}`;
       return out(env, { node: n, state, from, to }, [head, ...values, `from: ${from.length}`, ...many(from, (e) => edge(e, 'from')), `to: ${to.length}`, ...many(to, (e) => edge(e, 'to'))].join('\n'));
     }
+    case 'impact': {
+      const n = graph.find(g, requireArg(args.join(' '), 'node'));
+      const depth = Number(str(flags.depth) || 3);
+      if (!(Number.isInteger(depth) && depth >= 1 && depth <= 10)) throw new CliError(2, 'bad --depth: from 1 to 10');
+      const r = graph.impact(g, n.id, depth);
+      const tied = graph.tied(ctx, project, g);
+      const full = (x) => ({ ...x, place: graph.place(x), ...tied(x.id) });
+      const commit = build.commits[build.commits.length - 1] || null;
+      const value = { node: full(n), depth, sure: r.sure.map(full), guessed: r.guessed.map(full), beyond: r.beyond, build: { at: build.at, commit, dirty: !!build.dirty } };
+      const notes = (x) => [...x.rules.map((k) => `  rule #${k.n}: ${k.text}`), ...x.cards.map((c) => `  open card: ${c}`), ...x.questions.map((q) => `  open question for ${q.to}: ${q.text}`)];
+      const way = (x) => [graph.label(n), ...x.path.flatMap((e) => [`${e.rel}${e.sure === false ? ' (guess)' : ''}`, graph.label(names.get(e.to))])].join(' → ');
+      const show = (x) => [`- ${title(x)}${x.place ? ` — ${x.place}` : ''}`, `  ${way(x)}`, ...notes(x)].join('\n');
+      return out(env, value, [
+        `${title(n)}${graph.place(n) ? ` — ${graph.place(n)}` : ''} (read ${hhmmOf(build.at, now)}${commit ? `, commit ${commit.slice(0, 7)}` : ''}${build.dirty ? ', with changes not committed' : ''})`,
+        ...notes(value.node),
+        value.sure.length ? `to check when it changes: ${value.sure.length}` : 'nothing certain comes from it',
+        ...many(value.sure, show),
+        ...(value.guessed.length ? [`reached only by a guess (look at the guess first): ${value.guessed.length}`, ...many(value.guessed, show)] : []),
+        ...(r.beyond ? [`further than ${depth}: ${r.beyond} more (--depth)`] : []),
+      ].join('\n'));
+    }
     case 'path': {
       const [a, b] = [node(0, 'first node'), node(1, 'second node')];
       const way = graph.shortest(g, a.id, b.id);
@@ -1179,8 +1249,15 @@ function hookErrors(env) {
 }
 
 function cmdHealth(env) {
-  const { ctx } = workspaceCtx(env);
+  const { name, ctx } = workspaceCtx(env);
   const fix = !!env.flags.fix;
+  const visibility = require('./lib/visibility');
+  const repo = vault.repoFor(env.cfg, name, ctx.vault);
+  if (env.flags.visibility) {
+    if (fix) throw new CliError(2, '--visibility only looks: it does not go with --fix');
+    const v = visibility.check(ctx, { repo, publicSettings: require('./lib/publicboard').settings(env.cfg, ctx.ws) });
+    return out(env, v, visibility.lines(v).join('\n'));
+  }
   const days = Number(str(env.flags.days) || 14);
   const r = require('./lib/health').check(ctx, { fix, days: days > 0 ? days : 14, skipOrphans: noticesOf(env.cfg, ctx.ws).skipOrphans });
   r.staleHubs = staleHubs(env, ctx);
@@ -1190,7 +1267,10 @@ function cmdHealth(env) {
   r.brokenChecks = report.flatMap((p) => p.results.flatMap((x) => x.broken.map((b) => ({ project: p.project, playbook: x.playbook, ...b }))));
   if (fix && (r.fixed.length || r.removedFolders.length)) state.markCliWrite(ctx.vault, ctx.sid);
   Object.assign(r, hookErrors(env));
+  r.privateLeftovers = visibility.leftovers(repo, ctx.vault);
   const lines = [];
+  const left = r.privateLeftovers;
+  if (left.files || left.tracked) lines.push(`left of private notes by versions up to 0.16.0: ${left.files} file${left.files === 1 ? '' : 's'} (*.local — Log.md, *.local (2).md)${left.tracked ? `, ${left.tracked} tracked by git: tell the user, git rm --cached takes them out of the next commits, not of the history` : ''}`);
   const block = (label, items, show = (x) => x) => {
     if (!items.length) return;
     lines.push(`${label}: ${items.length}`, ...items.slice(0, 20).map((x) => `- ${show(x)}`));
@@ -1384,7 +1464,7 @@ function cmdAdopt(env, args) {
 
 function runIndex(env, ctx) {
   const { cfg } = env;
-  const now = new Date();
+  const now = env.now || new Date();
   const projects = require('./lib/projects');
   const hubsMoved = projects.migrateHubs(ctx.vault).length;
   const hubConflicts = projects.hubConflicts(ctx.vault);
@@ -1418,8 +1498,14 @@ function runIndex(env, ctx) {
 
 const distilReport = (d) => [d.created.length && `distil cards added: ${d.created.join(', ')}`, d.reopened.length && `reopened: ${d.reopened.join(', ')}`, d.closed.length && `closed (back within budget): ${d.closed.join(', ')}`, d.warnings.length && `distil warnings: ${d.warnings.join('; ')}`].filter(Boolean).map((x) => `; ${x}`).join('');
 
+const upkeepPlan = (env, ctx) => require('./lib/upkeep').plan(ctx, { now: env.now || new Date(), archiveAfterDays: env.cfg.archiveAfterDays, dailyInboxDays: env.cfg.dailyInboxDays });
+
 function cmdIndex(env) {
   const { ctx } = workspaceCtx(env);
+  if (env.flags.plan) {
+    const p = upkeepPlan(env, ctx);
+    return out(env, p, require('./lib/upkeep').lines(p).join('\n'));
+  }
   const r = runIndex(env, ctx);
   return out(env, r, `index: ${r.archived} cards archived, ${r.ideasArchived} ideas archived, ${r.rotated} logs rotated, ${r.decisions} decisions archived, ${r.dailies} dailies archived${r.handoffs ? `, ${r.handoffs} hand-offs archived` : ''}${r.hubsMoved ? `, ${r.hubsMoved} hubs moved to 20_Projects/<project>.md` : ''}${r.hubConflicts.length ? `; hub conflict: ${r.hubConflicts.join(', ')} (keep one of 20_Projects/<project>.md and 20_Projects/<project>/<project>.md)` : ''}${r.oversize.length ? `; oversize: ${r.oversize.map((o) => o.file).join(', ')}` : ''}${distilReport(r.distil)}${r.conflicts.map((c) => `\n${tasks.conflictLine(c)}`).join('')}`);
 }
@@ -1445,7 +1531,8 @@ function commitIdentity(cfg, name, repo) {
 }
 
 // The changed files a commit takes and the ones it leaves out: with names or paths, only those; with a session, not
-// what only other live sessions wrote; else everything. Paths are relative to the repo, `left` to the vault.
+// what only other live sessions wrote; else everything. Paths are relative to the repo, `left` to the vault. `files`:
+// every changed file with take or leave, the reason, and the other sessions that wrote it.
 function commitScope(env, ctx, repo, args) {
   // by folders, not by length: the vault's path may have its accents written another way on disk
   const depth = repo.pathspec === '.' ? 0 : repo.pathspec.split('/').length;
@@ -1457,7 +1544,9 @@ function commitScope(env, ctx, repo, args) {
   const ownersOf = (f) => owners.filter((o) => key(f) in o.files);
   const shortId = require('./lib/daily').shortId;
   const mine = (o) => ctx.sid && o.sid === state.safeSid(ctx.sid);
-  const left = (files) => files.map((f) => ({ file: inVault(f), sessions: ownersOf(f).filter((o) => !mine(o)).map((o) => shortId(o.sid)) }));
+  const othersOf = (f) => ownersOf(f).filter((o) => !mine(o)).map((o) => shortId(o.sid));
+  const left = (files) => files.map((f) => ({ file: inVault(f), sessions: othersOf(f) }));
+  const files = (taken, reason) => changed.map((f) => ({ file: inVault(f), action: taken.has(f) ? 'take' : 'leave', reason: reason(f, taken.has(f)), ...(othersOf(f).length ? { sessions: othersOf(f) } : {}) }));
   if (args.length) {
     const under = (f, n) => fold(key(f)) === fold(n) || fold(key(f)).startsWith(`${fold(n)}/`);
     const named = args.map((a) => {
@@ -1470,7 +1559,7 @@ function commitScope(env, ctx, repo, args) {
     });
     const only = changed.filter((f) => named.some((n) => under(f, n)));
     const took = new Set(only);
-    return { take: only, only, left: left(changed.filter((f) => !took.has(f))) };
+    return { take: only, only, left: left(changed.filter((f) => !took.has(f))), files: files(took, (f, taken) => (taken ? 'named' : 'not-named')) };
   }
   const without = env.flags.all || !ctx.sid ? [] : changed.filter((f) => {
     const own = ownersOf(f);
@@ -1478,7 +1567,14 @@ function commitScope(env, ctx, repo, args) {
   });
   const others = new Set(without);
   const take = changed.filter((f) => !others.has(f));
-  return { take, ...(without.length ? { only: take } : {}), left: left(without) };
+  const why = (f, taken) => {
+    const own = ownersOf(f);
+    if (!taken) return 'other-session';
+    if (own.some(mine)) return own.every(mine) ? 'own' : 'shared';
+    if (!own.length) return 'unclaimed';
+    return own.some((o) => o.live) ? 'all' : 'idle-session';
+  };
+  return { take, ...(without.length ? { only: take } : {}), left: left(without), files: files(new Set(take), why) };
 }
 
 function leftOutReport(left, max = 10) {
@@ -1487,7 +1583,48 @@ function leftOutReport(left, max = 10) {
   return [`left out (not in this commit): ${left.length}`, ...left.slice(0, max).map(show), ...(left.length > max ? [`+${left.length - max} more`] : []), `${left.some((l) => l.sessions.length) ? 'their session commits them; ' : ''}brain commit --all takes everything`];
 }
 
+const WHY = {
+  own: () => 'this session wrote it',
+  shared: (s) => `whole, session ${s} changed it too`,
+  unclaimed: () => 'no session claims it',
+  'idle-session': (s) => `session ${s} wrote it, silent for over a day`,
+  'other-session': (s) => `only session ${s} wrote it`,
+  all: (s) => (s ? `everything is taken, also what session ${s} wrote` : 'everything is taken'),
+  named: (s) => `named${s ? `; whole, session ${s} changed it too` : ''}`,
+  'not-named': () => 'not named',
+};
+
+// What a commit would take, from the files as they are: paths and reasons, never their text.
+function commitPlan(env, args) {
+  const { name, ctx } = workspaceCtx(env);
+  const repo = vault.repoFor(env.cfg, name, ctx.vault);
+  if (!repo) return out(env, { dryRun: true, reason: 'git-disabled', files: [] }, 'git disabled');
+  if (!git.available()) return out(env, { dryRun: true, reason: 'git-unavailable', files: [] }, 'git unavailable');
+  if (!git.toplevel(repo.repo)) return out(env, { dryRun: true, reason: 'no-repo', files: [] }, 'the vault is no git repo yet');
+  const upkeep = require('./lib/upkeep').effects(upkeepPlan(env, ctx));
+  const scope = commitScope(env, ctx, repo, args);
+  const doubts = [];
+  const secrets = require('./lib/secrets').scanChanged(repo.repo, repo.pathspec, { only: new Set(scope.take), unsure: doubts });
+  const stops = [
+    ...git.trackedPrivate(repo.repo, repo.pathspec).map((file) => ({ file, reason: 'private file tracked by git' })),
+    ...secrets.map((h) => ({ file: h.file, line: h.line, reason: `secret (${h.kind})` })),
+  ];
+  const { files } = scope;
+  const taken = files.filter((f) => f.action === 'take');
+  const show = (f) => `${f.action === 'take' ? '+' : '-'} ${f.file} — ${WHY[f.reason]((f.sessions || []).join(', '))}`;
+  return out(env, { dryRun: true, files, upkeep, stops, ...(doubts.length ? { doubts } : {}) }, [
+    files.length ? `would commit ${taken.length} of ${plural(files.length, 'changed file')} (nothing written)` : 'nothing to commit',
+    ...taken.map(show),
+    ...files.filter((f) => f.action === 'leave').map(show),
+    ...stops.map((s) => `the commit would stop: ${s.file}${s.line ? `:${s.line}` : ''} — ${s.reason}`),
+    ...doubts.slice(0, 10).map((h) => `may hold a secret: ${h.file}:${h.line}`),
+    ...(doubts.length ? ['look at them before the commit: a secret goes to secrets.local.md (brain secret set)'] : []),
+    ...(upkeep.length ? [`the upkeep that comes first may change this list: ${upkeep.join(', ')} (brain index --plan)`] : []),
+  ].join('\n'));
+}
+
 function cmdCommit(env, args) {
+  if (env.flags['dry-run']) return commitPlan(env, args);
   const secrets = require('./lib/secrets');
   const msg = requireArg(str(env.flags.m) || str(env.flags.message), '-m <message>');
   const { name, ctx } = workspaceCtx(env);
@@ -1540,10 +1677,10 @@ function cmdCheckpoint(env, args) {
   if (!sid) throw new CliError(2, 'checkpoint needs --session <id>');
   noSwallowedFlag(env.flags);
   // all or nothing: a value lost on the way (no text, quotes the shell took apart) never ends in "checkpoint saved"
-  for (const k of ['status', 'next', 'open', 'log', 'ask', 'facts', 'facts-file']) if (k in env.flags && str(env.flags[k]) === undefined) throw new CliError(2, `missing --${k} value: nothing saved ("—" clears a field)`);
+  for (const k of ['status', 'next', 'open', 'log', 'ask', 'facts', 'facts-file']) if (k in env.flags && [].concat(env.flags[k]).some((v) => str(v) === undefined || !v.trim())) throw new CliError(2, `missing --${k} value: nothing saved ("—" clears a field)`);
   if (args.length) throw new CliError(2, `text outside a flag, nothing saved: "${args.join(' ')}" — put each value in quotes`);
   const { name: ws, ctx } = workspaceCtx(env);
-  const fields = { status: str(env.flags.status), next: str(env.flags.next), open: str(env.flags.open), log: str(env.flags.log) };
+  const fields = { status: str(env.flags.status), next: str(env.flags.next), open: str(env.flags.open), log: env.flags.log === undefined ? undefined : list(env.flags.log) };
   const ask = str(env.flags.ask);
   const factsFile = str(env.flags['facts-file']);
   const facts = factsFile ? readTextFile(path.resolve(env.cwd, factsFile)) : str(env.flags.facts);
@@ -1553,10 +1690,13 @@ function cmdCheckpoint(env, args) {
   const lines = [];
   if (Object.values(fields).some(Boolean)) {
     const s = state.load(ctx.vault, sid);
-    Object.assign(value, daily.checkpoint(ctx.vault, ctx.lang, sid, fields, env.now || new Date(), { startedAt: s && s.startedAt }));
+    const { file, marker, ...receipt } = daily.checkpoint(ctx.vault, ctx.lang, sid, fields, env.now || new Date(), { startedAt: s && s.startedAt });
+    Object.assign(value, { file, marker }, env.flags.receipt ? { receipt } : {});
     state.markCliWrite(ctx.vault, sid, env.now || new Date());
     state.recordFiles(ctx.vault, sid, [value.file], env.now || new Date());
-    lines.push('checkpoint saved');
+    lines.push(`checkpoint saved: ${Object.keys(fields).filter((k) => fields[k] !== undefined).join(', ')}`);
+    const names = (l) => l.join(', ') || 'none';
+    if (env.flags.receipt) lines.push(`receipt: ${receipt.day} ${receipt.section} · changed: ${names(receipt.changed)} · unchanged: ${names(receipt.unchanged)} · log lines: ${receipt.logLines}`);
   }
   if (facts !== undefined) {
     const clear = facts.trim().toLowerCase() === 'none';
@@ -1626,6 +1766,8 @@ function attentionCommand(env, sub, args) {
       return out(env, r, `answered: ${r.id}`);
     }
     case undefined: {
+      const project = env.flags.project === undefined ? null : requireArg(str(env.flags.project), '--project <p>');
+      if ('new-since' in env.flags) return attentionSince(env, ws, project, { attention, feed, brain, ctx, aenv, now });
       let cache = env.flags.refresh || env.flags.remote ? null : attention.readCache(ctx.vault);
       if (!cache) cache = attention.refresh(aenv, ctx, ws, { remote: !!env.flags.remote });
       if (env.flags.quiet) return undefined;
@@ -1639,6 +1781,30 @@ function attentionCommand(env, sub, args) {
     default:
       throw new CliError(2, `unknown attention command: ${sub}`);
   }
+}
+
+// What entered the queue from a day on: from the cache as it is, nothing is computed or asked to the network unless told.
+function attentionSince(env, ws, project, { attention, feed, brain, ctx, aenv, now }) {
+  const day = str(env.flags['new-since']);
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(day || '') && parseYmd(day);
+  const { ymd } = require('./lib/names');
+  // 2026-02-30 is no day, though Date makes one of it
+  if (!from || ymd(from) !== day) throw new CliError(2, 'bad --new-since: use YYYY-MM-DD');
+  const cache = env.flags.refresh || env.flags.remote ? attention.refresh(aenv, ctx, ws, { remote: !!env.flags.remote }) : attention.readCache(ctx.vault);
+  const f = feed.build(attention.withQuestions(cache, ctx.vault, now, brain), ws, now);
+  const mine = f.items.filter((i) => !project || (i.project && i.project.toLowerCase() === projectName(project).toLowerCase()));
+  const items = mine.filter((i) => Date.parse(i.firstSeen) >= from.getTime());
+  const computedAt = cache && cache.at ? cache.at : null;
+  const value = { ...f, since: day, project: project ? projectName(project) : null, computedAt, known: mine.length - items.length, items };
+  const queue = !computedAt
+    ? 'the queue was never computed here: brain attention --refresh'
+    : `queue of ${ymd(new Date(computedAt)) === ymd(now) ? hhmmOf(computedAt, now) : `${hhmmOf(computedAt, now)}: nothing later is in it (brain attention --refresh)`}`;
+  return out(env, value, [
+    `new since ${day}${project ? ` in ${projectName(project)}` : ''}: ${plural(items.length, 'item')}${value.known ? `; ${value.known} already known` : ''}`,
+    ...items.map((i) => `- ${i.id} ${i.title}${i.detail ? ` — ${i.detail}` : ''} (since ${ymd(new Date(i.firstSeen))})`),
+    queue,
+    `remote: ${f.remote.ok ? 'checked' : `not checked${f.remote.reason ? ` (${f.remote.reason})` : ''}`}${f.remote.at ? `, last ${hhmmOf(f.remote.at, now)}` : ''}`,
+  ].join('\n'));
 }
 
 // HH:MM, with the date when it is not today
@@ -1887,7 +2053,7 @@ function locked(env, fn, { track = !READS.has(env.sub) } = {}) {
     return fn();
   }
   return require('./lib/lock').withLock(v, () => {
-    if (!sid || !track) return fn();
+    if (!sid || !track || env.readOnly) return fn();
     const w = writes.during(v, fn);
     state.recordFiles(v, sid, w.files, env.now || new Date());
     if (w.error) throw w.error;
@@ -1903,13 +2069,27 @@ function cmdShow(env, args) {
   return out(env, { text }, text);
 }
 
+// One card to go back to, with what is tied to it.
+function cmdResume(env, args) {
+  const { ctx } = workspaceCtx(env);
+  const { flags } = env;
+  const max = 'max-chars' in flags ? Number(str(flags['max-chars'])) : 1800;
+  if (!(max >= 400)) throw new CliError(2, 'bad --max-chars: a number, at least 400');
+  if ('project' in flags) requireArg(str(flags.project), '--project <p>');
+  const resume = require('./lib/resume');
+  const v = resume.build(ctx, requireArg(args.join(' '), 'card name'), { project: str(flags.project), now: env.now || new Date() });
+  return out(env, v, resume.text(v, max));
+}
+
 function cmdSearch(env, args) {
   const { ctx } = workspaceCtx(env);
   const { flags } = env;
   const hits = require('./lib/retrieve').search(ctx, requireArg(args.join(' '), 'search text'), {
-    project: str(flags.project), type: str(flags.type), limit: Number(str(flags.limit) || 10), archive: !!flags.archive,
+    project: str(flags.project), type: str(flags.type), limit: Number(str(flags.limit) || 10), archive: !!flags.archive, explain: !!flags.explain,
   });
-  return out(env, hits, hits.length ? hits.map((h) => `- ${h.name} (${h.path})${h.heading ? ` § ${h.heading}` : ''} — ${h.snippet}`).join('\n') : 'no results');
+  const line = (h) => `- ${h.name} (${h.path})${h.heading ? ` § ${h.heading}` : ''} — ${h.snippet}`;
+  const why = (h) => `  in the ${h.matchedIn}${h.line ? `, line ${h.line}` : ''}: ${h.terms.join(', ')}${h.spread ? `; the excerpt holds only part of the search, the rest is elsewhere in the note: ${h.missing.join(', ')}` : ''}${h.show ? ` → ${h.show}` : ''}`;
+  return out(env, hits, hits.length ? hits.flatMap((h) => (flags.explain ? [line(h), why(h)] : [line(h)])).join('\n') : 'no results');
 }
 
 // `workspaces.<name>.notices`: what the reports leave out. { skipOrphans: ['<vault folder>'], repos: false }
@@ -1919,6 +2099,11 @@ function noticesOf(cfg, name) {
 }
 
 function cmdStatus(env) {
+  if (env.flags.explain) {
+    const where = require('./lib/where');
+    const w = where.explain(env, chosen(env));
+    return out(env, w, where.lines(w).join('\n'));
+  }
   const { name, ctx } = workspaceCtx(env);
   const items = tasks.listItems(ctx, {});
   const count = (s) => items.filter((i) => i.status === s).length;
@@ -1951,6 +2136,12 @@ const ERRORS = {
   'many-nodes': (e) => new CliError(2, `several nodes match "${e.query}": ${e.nodes.join(', ')}${e.more ? `, +${e.more}` : ''}`),
   'bad-link': (e) => new CliError(2, `bad --link "${e.text}": "<node> -> <node>"`),
   'no-paper': (e) => new CliError(2, `no ${e.kind} named "${e.name}"${e.names.length ? `; waiting: ${e.names.join(', ')}` : ''}`),
+  'card-closed': (e) => new CliError(2, `${e.name} is ${e.status}${e.at ? ` since ${e.at}` : ''}: to work on it again, first brain ${e.kind} move "${e.name}" in-progress`),
+  'other-project': (e) => new CliError(2, `${e.name} is a card of ${e.project ? `project ${e.project}` : 'no project'}, not of ${e.asked}`),
+  'handoff-taken': (e, now) => new CliError(9, `accepted by session ${e.session} on ${e.since}, last sign of life ${hhmmOf(e.seen, now)}: ${e.name} — nothing changed; pick another, or ask the user (--force takes it anyway)`),
+  'handoff-done': (e) => new CliError(2, `${e.name} is answered already: brain show "${e.name}"`),
+  'handoff-open': (e) => new CliError(2, `nobody has accepted ${e.name}`),
+  'which-target': (e) => new CliError(2, `published in several places, say which with --target: ${e.targets.join(', ')}`),
   'card-taken': (e, now) => new CliError(9, `taken by session ${require('./lib/daily').shortId(e.session)} since ${hhmmOf(e.since, now)}, last sign of life ${hhmmOf(e.seen, now)} — pick another card, or ask the user (--force takes it anyway)`),
   'no-template': (e) => new CliError(2, `no template "${e.name}"${e.dir ? ` in ${e.dir}/` : ' (the template folder set in Obsidian is outside the vault)'}${e.names.length ? `; there: ${e.names.join(', ')}` : ''}`),
   'entry-open': (e) => new CliError(6, `already there since ${e.date}: #${e.n} ${e.text}`),
@@ -1965,6 +2156,8 @@ const ERRORS = {
   protected: () => new CliError(2, 'refused: generated files, boards, Home.md and the archive are not edited by note commands'),
   'no-match': (e) => new CliError(2, `no ${e.open && e.open.length ? 'open checkbox' : 'line'} matches "${e.query}"${e.open && e.open.length ? `; open: ${e.open.join('; ')}` : ''}`),
   ambiguous: (e) => new CliError(2, `several lines match "${e.query}": ${e.matches.join('; ')} — give more of the text`),
+  'checkpoint-lost': (e) => new CliError(2, `nothing saved: ${e.fields.join(', ')} did not read back as written in this session's section of ${path.basename(e.file)} (its line is missing, or the text holds a mark of the section)`),
+  'plan-stale': (e) => new CliError(7, e.unlisted ? `nothing written: there is a file ${path.basename(e.file)} already, which no list shows; rename one of the two` : `nothing written: ${path.basename(e.file)} keeps changing while the boards are read, retry in a moment`),
   'no-section': (e) => new CliError(2, `no section "${e.section}"`),
   'bad-sha': (e) => new CliError(2, `bad commit "${e.sha}": 7 to 40 hex characters`),
   'ambiguous-note': (e) => new CliError(2, `several notes have that name: ${e.files.join(', ')} — give the vault-relative path`),
@@ -1973,6 +2166,11 @@ const ERRORS = {
   'questions-file-taken': (e) => new CliError(2, `${e.file} exists and is not a questions note: rename it, or add type: questions and to: <group> to its frontmatter`),
   'todo-not-found': (e) => new CliError(2, `--todo: no note named "${e.note}"`),
   'bad-stage': () => new CliError(2, 'bad stage: written | built | tested | live'),
+  'bad-destination': (e) => new CliError(2, `bad destination "${e.said}": <component>@<environment>, such as api@staging`),
+  'one-destination': () => new CliError(2, 'at least two destinations: with one, brain task stage is enough'),
+  'bad-revision': () => new CliError(2, 'bad --revision: one word, without brackets'),
+  'no-destinations': (e) => new CliError(2, `${e.name} has one stage for the whole card; when its work goes to several places: brain task destinations "${e.name}" <component>@<environment> <component>@<environment>`),
+  'which-destination': (e) => new CliError(2, `${e.name}: say which with --component and --env, one of ${(e.fits.length ? e.fits : e.all).join(', ')}`),
   'stage-needs-proof': (e) => new CliError(2, `${e.stage} needs --proof "<what shows it>": a test run, a screenshot, who tried it`),
   'facts-too-long': (e) => new CliError(2, `facts too long: ${e.length} characters, at most ${e.max}; keep only what cannot be found again`),
   'bad-status': () => new CliError(2, 'bad status: use todo | in-progress | completed | discarded'),
@@ -2007,7 +2205,7 @@ const ERRORS = {
   'no-questions': (e) => new CliError(2, `no open questions for ${e.to}`),
 };
 
-const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|board|note|question|report|hand-off|switch|rule|graph|sessions|launcher|audit|claim|release|claims|step|timeline|distil|checkpoint|attention|context|show|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
+const USAGE = 'usage: brain <init|attach|detach|task|issue|feature|idea|board|note|question|report|hand-off|switch|rule|graph|sessions|launcher|audit|claim|release|claims|step|timeline|distil|checkpoint|attention|context|show|resume|search|project|postmortem|workspace|secret|plugins|health|check|recap|index|commit|status|adopt> …';
 
 async function main(argv, io = {}) {
   const stdout = io.stdout || process.stdout;
@@ -2026,6 +2224,7 @@ async function main(argv, io = {}) {
     const env = { cfg, cfgFile, globalFile, vars: io.env || {}, flags, cwd, stdout, stderr, fetch: io.fetch || globalThis.fetch, home: io.home, run: io.run, now: io.now, locale: io.locale };
     const [cmd, sub, ...rest] = pos;
     env.sub = sub;
+    env.readOnly = !!((flags['dry-run'] && (cmd === 'commit' || sub === 'sync')) || (cmd === 'index' && flags.plan) || cmd === 'resume' || (cmd === 'graph' && sub === 'impact') || (cmd === 'board' && sub === 'diff') || (cmd === 'health' && flags.visibility) || (cmd === 'search' && flags.explain) || (cmd === 'attention' && 'new-since' in flags && !flags.refresh && !flags.remote));
     const args = [sub, ...rest].filter((x) => x !== undefined);
     // help runs nothing: `brain help`, `brain <cmd> [<sub>] --help|-h`
     if (cmd === 'help' || flags.help) {
@@ -2099,6 +2298,9 @@ async function main(argv, io = {}) {
         break;
       case 'show':
         cmdShow(env, args);
+        break;
+      case 'resume':
+        cmdResume(env, args);
         break;
       case 'search':
         cmdSearch(env, args);

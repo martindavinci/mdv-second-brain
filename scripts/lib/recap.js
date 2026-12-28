@@ -34,30 +34,40 @@ function mdFiles(dir, keep, out = []) {
     if (e.name.startsWith('.')) continue;
     const full = path.join(dir, e.name);
     if (e.isDirectory()) mdFiles(full, keep, out);
-    else if (e.name.endsWith('.md') && !isPrivate(e.name) && keep(full)) out.push(full);
+    else if (e.name.endsWith('.md') && !isPrivate(full) && keep(full)) out.push(full);
   }
   return out;
 }
 
 const inside = (from, to) => (d) => d >= from && d <= to;
 
-function closedItems(vault, within) {
+const placesOf = (destinations) => (destinations ? { destinations } : {});
+// Under its card, each place its work goes to: closing it says nothing of them.
+const placeLines = (i) => (i.destinations || []).map((d) => `  - ${require('./tasks').destinationLine(d)}`);
+
+// The tasks and issues, the archived ones too.
+function itemNotes(vault) {
   const inItems = (f) => ['Tasks', 'Issues'].includes(path.basename(path.dirname(f)));
-  const files = [vault, path.join(vault, '90_Archive')].flatMap((root) => ['10_Notes', '20_Projects'].flatMap((top) => mdFiles(path.join(root, top), inItems)));
+  return [vault, path.join(vault, '90_Archive')].flatMap((root) => ['10_Notes', '20_Projects'].flatMap((top) => mdFiles(path.join(root, top), inItems)));
+}
+
+function closedItems(vault, within) {
+  const files = itemNotes(vault);
   const out = [];
   for (const f of files) {
-    let data;
+    let note;
     try {
-      ({ data } = frontmatter.parse(fs.readFileSync(f, 'utf8')));
+      note = frontmatter.parse(fs.readFileSync(f, 'utf8'));
     } catch {
       continue;
     }
+    const { data } = note;
     const date = String(data.completed_at || '').slice(0, 10);
     if (!['completed', 'discarded'].includes(data.status) || !parseYmd(date) || !within(date)) continue;
     // the project: frontmatter, else the folder (20_Projects/<p>/Tasks, archived ones under 90_Archive/<p>/Tasks)
     const folder = path.basename(path.dirname(path.dirname(f)));
     const fromFolder = ['10_Notes', '90_Archive', path.basename(vault)].includes(folder) ? null : folder;
-    out.push({ name: path.basename(f, '.md'), kind: data.type || (path.basename(path.dirname(f)) === 'Issues' ? 'issue' : 'task'), status: data.status, project: unwrapLink(data.project) || fromFolder, date });
+    out.push({ name: path.basename(f, '.md'), kind: data.type || (path.basename(path.dirname(f)) === 'Issues' ? 'issue' : 'task'), status: data.status, project: unwrapLink(data.project) || fromFolder, date, ...placesOf(require('./tasks').destinationsOf(note)) });
   }
   return out.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
 }
@@ -90,7 +100,7 @@ function openItems(ctx, project) {
   return items
     .filter((i) => i.status === 'in-progress' || (i.blocked && !['completed', 'discarded'].includes(i.status)))
     .sort((a, b) => (a.status === 'in-progress' ? 0 : 1) - (b.status === 'in-progress' ? 0 : 1))
-    .map((i) => ({ name: i.name, kind: i.kind, status: i.status, blocked: i.blocked, project: i.project }));
+    .map((i) => ({ name: i.name, kind: i.kind, status: i.status, blocked: i.blocked, project: i.project, ...placesOf(i.destinations) }));
 }
 
 // The subjects of the commits after a ref (`ref..HEAD`) or since a date, first line only, merges left out.
@@ -190,9 +200,9 @@ function text(r, maxChars = 6000) {
     if (r.audience) lines.push(`for ${r.audience}: write only what they notice (effects, not how), then what comes next and what is needed from them; no file names, commits or internal terms`);
     if (r.commits && r.commits.length) lines.push(`commits: ${r.commits.length}`, ...r.commits.map((c) => `- ${c}`));
     if (r.notes && r.notes.length) lines.push(`notes changed: ${r.notes.length}`, ...r.notes.map((n) => `- ${n}`));
-    if (r.closed.length) lines.push(`closed: ${r.closed.length}`, ...r.closed.map((i) => `- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status} ${i.date}`));
+    if (r.closed.length) lines.push(`closed: ${r.closed.length}`, ...r.closed.flatMap((i) => [`- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status} ${i.date}`, ...placeLines(i)]));
     const open = r.open || [];
-    if (open.length) lines.push(`open: ${open.length}`, ...open.map((i) => `- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status}${i.blocked ? ', blocked' : ''}`));
+    if (open.length) lines.push(`open: ${open.length}`, ...open.flatMap((i) => [`- ${i.kind} ${i.name}${i.project ? ` (${i.project})` : ''} — ${i.status}${i.blocked ? ', blocked' : ''}`, ...placeLines(i)]));
     for (const s of r.sessions || []) {
       lines.push(`session ${s.session}`);
       for (const d of s.days) {
@@ -216,4 +226,4 @@ function text(r, maxChars = 6000) {
   return out.length > maxChars ? out.slice(0, maxChars - 1) + '…' : out;
 }
 
-module.exports = { build, text, range, commitsSince, refDate, notesChanged };
+module.exports = { itemNotes, build, text, range, commitsSince, refDate, notesChanged };

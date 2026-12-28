@@ -49,19 +49,7 @@ function dailyPath(vault, date) {
 // Days before `fromYmd` (the one the session started) are not read.
 function previousSection(vault, sid, beforeYmd, fromYmd = '') {
   const names = markersOf(vault, sid);
-  const found = [];
-  for (const dir of [dailyDir(vault), archiveDir(vault)]) {
-    let files = [];
-    try {
-      files = fs.readdirSync(dir);
-    } catch {}
-    for (const f of files) {
-      const m = /^(\d{4}-\d{2}-\d{2})(?: \((\d+)\))?\.md$/.exec(f);
-      if (m && m[1] < beforeYmd && m[1] >= fromYmd) found.push({ file: path.join(dir, f), day: m[1], n: Number(m[2] || 1) });
-    }
-  }
-  found.sort((x, y) => y.day.localeCompare(x.day) || y.n - x.n);
-  for (const f of found) {
+  for (const f of everyDaily(vault, (day) => day < beforeYmd && day >= fromYmd)) {
     const text = fs.readFileSync(f.file, 'utf8');
     const marker = names.find((m) => markers.hasSection(text, m));
     if (marker) return { name: path.basename(f.file, '.md'), body: markers.getSection(text, marker) };
@@ -102,27 +90,43 @@ function ensureSessionSection(vault, lang, sid, date, { startedAt } = {}) {
 }
 
 // Updates this session's checkpoint in today's daily (Status / Next / Open overwritten, one log line appended) without
-// touching other sessions.
+// touching other sessions. Read back before it ends: all of it is there, or nothing is.
+// → { file, marker, day, section, changed, unchanged, logLines }
 function checkpoint(vault, lang, sid, { status, next, open, log }, now = new Date(), { startedAt } = {}) {
   return lock.withLock(vault, () => {
     const { file, marker } = ensureSessionSection(vault, lang, sid, now, { startedAt });
     const text = fs.readFileSync(file, 'utf8');
-    const lines = (markers.getSection(text, marker) || '').split('\n');
-    const set = (re, value) => {
-      if (value === undefined || value === true) return;
-      const i = lines.findIndex((l) => re.test(l));
-      const label = i >= 0 ? re.exec(lines[i])[1] : null;
-      if (i >= 0) lines[i] = `- ${label}: ${String(value).replace(/\s+/g, ' ').trim()}`;
-    };
-    set(/^- (Status|Stato):/i, status);
-    set(/^- (Next):/i, next);
-    set(/^- (Open|Aperto):/i, open);
-    if (typeof log === 'string' && log.trim()) {
+    const sectionLines = () => (markers.getSection(fs.readFileSync(file, 'utf8'), marker) || '').split('\n');
+    const oneLine = (s) => String(s).replace(/\s+/g, ' ').trim();
+    const lines = sectionLines();
+    const wanted = {};
+    const [changed, unchanged, lost] = [[], [], []];
+    for (const [key, value] of Object.entries({ status, next, open })) {
+      if (value === undefined || value === true) continue;
+      const i = lines.findIndex((l) => fieldOf(l) === key);
+      if (i < 0) {
+        lost.push(key);
+        continue;
+      }
+      const line = `- ${CHECKPOINT.exec(lines[i])[1]}: ${oneLine(value)}`;
+      (lines[i].trimEnd() === line.trimEnd() ? unchanged : changed).push(key);
+      wanted[key] = lines[i] = line;
+    }
+    if (lost.length) throw Object.assign(new Error('checkpoint-lost'), { fields: lost, file });
+    const added = [].concat(log === undefined ? [] : log).filter((l) => typeof l === 'string' && l.trim()).map((l) => `- ${hhmm(now)} ${oneLine(l)}`);
+    if (added.length) {
       while (lines.length && lines[lines.length - 1] === '') lines.pop();
-      lines.push(`- ${hhmm(now)} ${log.replace(/\s+/g, ' ').trim()}`);
+      lines.push(...added);
     }
     fs.writeFileSync(file, markers.setSection(text, marker, lines.join('\n')));
-    return { file, marker };
+    const back = sectionLines();
+    for (const [key, line] of Object.entries(wanted)) if (back.find((l) => fieldOf(l) === key) !== line) lost.push(key);
+    if (back.join('\n') !== lines.join('\n') && !lost.length) lost.push('log');
+    if (lost.length) {
+      fs.writeFileSync(file, text);
+      throw Object.assign(new Error('checkpoint-lost'), { fields: lost, file });
+    }
+    return { file, marker, day: path.basename(file, '.md'), section: marker, changed, unchanged, logLines: added.length };
   });
 }
 
@@ -144,6 +148,37 @@ function dailyFiles(vault) {
   } catch {
     return [];
   }
+}
+
+// The dailies before (or of) a day, the archived ones too, newest first: [{ file, day, n }].
+function everyDaily(vault, keep = () => true) {
+  const found = [];
+  for (const dir of [dailyDir(vault), archiveDir(vault)]) {
+    let files = [];
+    try {
+      files = fs.readdirSync(dir);
+    } catch {}
+    for (const f of files) {
+      const m = /^(\d{4}-\d{2}-\d{2})(?: \((\d+)\))?\.md$/.exec(f);
+      if (m && keep(m[1])) found.push({ file: path.join(dir, f), day: m[1], n: Number(m[2] || 1) });
+    }
+  }
+  return found.sort((x, y) => y.day.localeCompare(x.day) || y.n - x.n);
+}
+
+// The latest checkpoint lines `keep` accepts, of one session: { day, session, lines }. Of the sessions of a day, the one
+// that wrote such a line last, not the one that began last.
+function lastLines(vault, keep, max = 3) {
+  for (const { file, day } of everyDaily(vault)) {
+    let best = null;
+    for (const s of sessionsIn(fs.readFileSync(file, 'utf8'))) {
+      const lines = s.body.split(/\r?\n/).filter((l) => l.trim() && keep(l)).map((l) => l.replace(/^- /, ''));
+      const at = lines.map((l) => (/^\d{2}:\d{2}(?= )/.exec(l) || [''])[0]).sort().pop();
+      if (lines.length && (!best || at >= best.at)) best = { at, session: s.id, lines: lines.slice(-max) };
+    }
+    if (best) return { day, session: best.session, lines: best.lines };
+  }
+  return null;
 }
 
 function lastSessionState(vault, excludeSid, budget = 600) {
@@ -176,12 +211,15 @@ function ownState(vault, lang, sid, now = new Date(), { startedAt, budget = 600 
   return text.length > budget * 2 ? text.slice(0, budget * 2 - 1) + '…' : text;
 }
 
-function rollover(vault, now = new Date(), days = 7) {
+// The dailies older than `days`, by file name.
+function oldDailies(vault, now, days) {
   const today = parseYmd(ymd(now)).getTime();
+  return dailyFiles(vault).filter((f) => parseYmd(f) && Math.round((today - parseYmd(f).getTime()) / 86400000) > days);
+}
+
+function rollover(vault, now = new Date(), days = 7) {
   const moved = [];
-  for (const f of dailyFiles(vault)) {
-    const d = parseYmd(f);
-    if (!d || Math.round((today - d.getTime()) / 86400000) <= days) continue;
+  for (const f of oldDailies(vault, now, days)) {
     // same date already archived (a session resumed days later): keep both files
     let dest = path.join(archiveDir(vault), f);
     for (let n = 2; fs.existsSync(dest); n++) dest = path.join(archiveDir(vault), f.replace(/\.md$/, ` (${n}).md`));
@@ -191,4 +229,4 @@ function rollover(vault, now = new Date(), days = 7) {
   return moved;
 }
 
-module.exports = { dailyPath, ensureSessionSection, previousSection, checkpoint, lastSessionState, ownState, rollover, sessionsIn, shortId, markerOf };
+module.exports = { dailyPath, ensureSessionSection, previousSection, checkpoint, lastLines, lastSessionState, ownState, archiveDir, oldDailies, rollover, sessionsIn, shortId, markerOf };

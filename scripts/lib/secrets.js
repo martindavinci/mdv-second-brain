@@ -66,7 +66,7 @@ function doubts(text) {
 
 function changedFiles(repo, pathspec) {
   // raw output: " M file" starts with a space that a trim would eat, shifting every path by one char
-  const out = git.runRaw(repo, ['status', '--porcelain', '-z', '--untracked-files=all', '--', git.literal(pathspec)]);
+  const out = git.runRaw(repo, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--', git.literal(pathspec)]);
   const parts = out.split('\0').filter(Boolean);
   const files = [];
   for (let i = 0; i < parts.length; i++) {

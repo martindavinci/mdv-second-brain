@@ -12,7 +12,7 @@ const TEXT = {
   it: { cols: ['Progetto', 'Board', 'In corso', 'ToDo', 'Bug', 'Idee', 'Ultima attività'], none: '—', board: 'Board', features: 'Feature', work: 'Lavoro aperto', ideas: 'Idee aperte', notes: 'Note' },
 };
 const T = (ctx) => TEXT[ctx.lang] || TEXT.en;
-const isLocal = (name) => name.endsWith('.local');
+const { isPrivate: isLocal } = require('./names');
 
 const hubs = (vault) => projects.projectsWithHub(vault);
 
@@ -64,7 +64,8 @@ function writeIfChanged(file, text) {
   if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text);
 }
 
-function rebuildHome(ctx) {
+// `put(file, text)`: what to do with Home and each hub; written unless told.
+function rebuildHome(ctx, { put = writeIfChanged } = {}) {
   const tasks = require('./tasks');
   const ideas = require('./ideas');
   const t = T(ctx);
@@ -87,11 +88,11 @@ function rebuildHome(ctx) {
     decisions = fs.readFileSync(path.join(ctx.vault, 'DECISIONS.md'), 'utf8').split('\n').filter((l) => /^- \d{4}-\d{2}-\d{2}/.test(l) && !/~~/.test(l));
   } catch {}
   home = markers.setSection(home, 'decisions', decisions.length ? decisions.slice(-10).reverse().join('\n') : t.none);
-  writeIfChanged(homeFile, home);
+  put(homeFile, home);
 
   for (const p of hubs(ctx.vault)) {
     const hubFile = projects.findHub(ctx.vault, p);
-    writeIfChanged(hubFile, markers.setSection(fs.readFileSync(hubFile, 'utf8'), 'project-index', hubIndex(ctx, p, items, ideaList, features)));
+    put(hubFile, markers.setSection(fs.readFileSync(hubFile, 'utf8'), 'project-index', hubIndex(ctx, p, items, ideaList, features)));
   }
 }
 

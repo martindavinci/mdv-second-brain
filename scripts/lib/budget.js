@@ -22,7 +22,8 @@ function stateOver(ctx, file) {
   return chars > budget ? { chars, budget } : null;
 }
 
-function check(ctx) {
+// `planned`: a file → its text once the upkeep has run (null: it will be gone), to know before it does.
+function check(ctx, { planned = new Map() } = {}) {
   const tasks = require('./tasks');
   const b = budgetsOf(ctx);
   const out = [];
@@ -41,13 +42,14 @@ function check(ctx) {
       if (frontmatter.parse(text).data.type !== 'postmortem') over(file, text.length, b.note);
     }
   }
-  for (const file of tasks.itemFiles(ctx.vault, ['feature'])) over(file, fs.readFileSync(file, 'utf8').length, b.note);
+  const textOf = (file) => (planned.has(file) ? planned.get(file) || '' : fs.readFileSync(file, 'utf8'));
+  for (const file of tasks.itemFiles(ctx.vault, ['feature'])) over(file, textOf(file).length, b.note);
   for (const [f, key] of [['MEMORY.md', 'memory'], ['DECISIONS.md', 'decisions']]) {
     const file = path.join(ctx.vault, f);
-    if (fs.existsSync(file)) over(file, fs.readFileSync(file, 'utf8').length, b[key]);
+    if (fs.existsSync(file)) over(file, textOf(file).length, b[key]);
   }
   for (const file of tasks.itemFiles(ctx.vault)) {
-    const long = stateOver(ctx, file);
+    const long = planned.get(file) === null ? null : stateOver(ctx, file);
     if (long) out.push({ file: rel(ctx, file), ...long, kind: 'state' });
   }
   return out;
@@ -63,10 +65,11 @@ function entriesOf(lines) {
   return entries.map((e) => e.join('\n'));
 }
 
-function rotateLogs(ctx) {
+// The Logs over their budget: { file, archFile, name, moved: [entry], text } — text: the note without them.
+function planRotation(ctx) {
   const tasks = require('./tasks');
   const limit = budgetsOf(ctx).log;
-  let rotated = 0;
+  const out = [];
   for (const file of tasks.itemFiles(ctx.vault)) {
     const text = fs.readFileSync(file, 'utf8');
     const { data, body } = frontmatter.parse(text);
@@ -90,21 +93,30 @@ function rotateLogs(ctx) {
     const moved = entries.slice(0, entries.length - keep.length);
     if (!moved.length) continue;
     const archFile = path.join(tasks.archiveDir(ctx.vault, file), `${name} — Log.md`);
-    fs.mkdirSync(path.dirname(archFile), { recursive: true });
-    const prev = fs.existsSync(archFile) ? fs.readFileSync(archFile, 'utf8').replace(/\n*$/, '\n') : `# ${name} — Log\n\n`;
-    fs.writeFileSync(archFile, prev + moved.join('\n') + '\n');
     const newSec = [heading, link, ...keep].join('\n');
     // splice by index (a "$&" in the log must stay literal) and keep the frontmatter as written
     const at = body.indexOf(sec);
-    fs.writeFileSync(file, frontmatter.setBody(text, body.slice(0, at) + newSec + body.slice(at + sec.length)));
-    rotated++;
+    out.push({ file, archFile, name, moved, text: frontmatter.setBody(text, body.slice(0, at) + newSec + body.slice(at + sec.length)) });
   }
-  return rotated;
+  return out;
 }
 
-function archiveDecisions(ctx, now = new Date(), days = 14) {
+function rotateLogs(ctx) {
+  const plan = planRotation(ctx);
+  for (const { file, archFile, name, moved, text } of plan) {
+    fs.mkdirSync(path.dirname(archFile), { recursive: true });
+    const prev = fs.existsSync(archFile) ? fs.readFileSync(archFile, 'utf8').replace(/\n*$/, '\n') : `# ${name} — Log\n\n`;
+    fs.writeFileSync(archFile, prev + moved.join('\n') + '\n');
+    fs.writeFileSync(file, text);
+  }
+  return plan.length;
+}
+
+// The decisions struck out for more than `days`: { file, arch, moved: [line], kept: [line] }.
+function planDecisions(ctx, now, days) {
   const file = path.join(ctx.vault, 'DECISIONS.md');
-  if (!fs.existsSync(file)) return 0;
+  const arch = path.join(ctx.vault, '90_Archive', 'Decisions Archive.md');
+  if (!fs.existsSync(file)) return { file, arch, moved: [], kept: [] };
   const cutoff = now.getTime() - days * 86400000;
   const lines = fs.readFileSync(file, 'utf8').split('\n');
   const moved = [];
@@ -117,8 +129,12 @@ function archiveDecisions(ctx, now = new Date(), days = 14) {
     }
     return true;
   });
+  return { file, arch, moved, kept };
+}
+
+function archiveDecisions(ctx, now = new Date(), days = 14) {
+  const { file, arch, moved, kept } = planDecisions(ctx, now, days);
   if (!moved.length) return 0;
-  const arch = path.join(ctx.vault, '90_Archive', 'Decisions Archive.md');
   fs.mkdirSync(path.dirname(arch), { recursive: true });
   const prev = fs.existsSync(arch) ? fs.readFileSync(arch, 'utf8').replace(/\n*$/, '\n') : '# Decisions Archive\n\n';
   fs.writeFileSync(arch, prev + moved.join('\n') + '\n');
@@ -126,4 +142,4 @@ function archiveDecisions(ctx, now = new Date(), days = 14) {
   return moved.length;
 }
 
-module.exports = { check, stateOver, rotateLogs, archiveDecisions, budgetsOf };
+module.exports = { check, stateOver, entriesOf, planRotation, rotateLogs, planDecisions, archiveDecisions, budgetsOf };

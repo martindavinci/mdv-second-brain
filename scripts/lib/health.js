@@ -6,7 +6,7 @@ const path = require('node:path');
 const frontmatter = require('./frontmatter');
 const { DIRS } = require('./vault');
 const tasks = require('./tasks');
-const { noteName, parseYmd } = require('./names');
+const { isPrivate, noteName, parseYmd } = require('./names');
 
 const DAY = 86400000;
 const lower = (s) => String(s).normalize('NFC').toLowerCase();
@@ -100,7 +100,7 @@ function isOrphanCandidate(rel) {
   if (!rel.includes('/')) return false; // Home, AGENTS, MEMORY…
   if (rel.startsWith('00_Inbox/')) return false;
   if (/^20_Projects\/[^/]+\.md$/.test(rel)) return false; // hubs are entry points
-  return !rel.endsWith('.local.md');
+  return !isPrivate(rel);
 }
 
 function itemDate(file, data) {

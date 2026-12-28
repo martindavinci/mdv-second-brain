@@ -61,25 +61,38 @@ function existingCards(ctx) {
   return map;
 }
 
+const base = (o) => path.basename(o.file, '.md');
+
+// The cards a sync makes, opens again and closes: { notes: [{ o, card }], close: [card] }.
+function decide(ctx, oversize) {
+  const cards = existingCards(ctx);
+  const notes = oversize.filter((x) => !isState(x));
+  const over = new Map(notes.map((o) => [noExt(o.file).toLowerCase(), o]));
+  const close = [...cards].filter(([key, card]) => !card.archived && ['todo', 'in-progress'].includes(card.status) && !over.has(key) && !notes.some((o) => base(o).toLowerCase() === key)).map(([, card]) => card);
+  return { notes: notes.map((o) => ({ o, card: cards.get(noExt(o.file).toLowerCase()) || cards.get(base(o).toLowerCase()) })), close };
+}
+
+// How many cards a sync would touch.
+function pending(ctx, oversize) {
+  const { notes, close } = decide(ctx, oversize);
+  return notes.filter(({ card }) => !card || (card.status === 'completed' && !card.archived)).length + close.length;
+}
+
 function sync(ctx, oversize) {
   const tasks = require('./tasks');
   const w = wordsOf(ctx.lang);
   const res = { created: [], reopened: [], closed: [], warnings: [] };
-  const cards = existingCards(ctx);
-  const notes = oversize.filter((x) => !isState(x));
-  const base = (o) => path.basename(o.file, '.md');
+  const { notes: over, close } = decide(ctx, oversize);
+  const notes = over.map(({ o }) => o);
   const twice = new Set(notes.map(base).filter((n, i, all) => all.indexOf(n) !== i).map((n) => n.toLowerCase()));
-  const over = new Map(notes.map((o) => [noExt(o.file).toLowerCase(), o]));
-  const cardFor = (o) => cards.get(noExt(o.file).toLowerCase()) || cards.get(base(o).toLowerCase());
 
   const say = (file, o) => {
     const said = w.status(o.chars, o.budget, `[[${noExt(o.file)}|${base(o)}]]`);
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/(## (?:Status|Stato)\r?\n)[^\r\n]*/, (_, h) => h + said));
   };
 
-  for (const o of notes) {
+  for (const { o, card } of over) {
     const note = base(o);
-    const card = cardFor(o);
     try {
       if (!card) {
         const project = projectOf(o.file);
@@ -109,9 +122,7 @@ function sync(ctx, oversize) {
       res.warnings.push(`${note}: ${e.message}`);
     }
   }
-  for (const [key, card] of cards) {
-    if (card.archived || !['todo', 'in-progress'].includes(card.status)) continue;
-    if (over.has(key) || notes.some((o) => base(o).toLowerCase() === key)) continue;
+  for (const card of close) {
     try {
       tasks.moveItem(ctx, card.name, 'completed', { reason: 'back within budget' });
       res.closed.push(card.name);
@@ -142,4 +153,4 @@ function contextLines(oversize, lang) {
   return out;
 }
 
-module.exports = { sync, unclaimed, contextLines, projectOf };
+module.exports = { pending, sync, unclaimed, contextLines, projectOf };

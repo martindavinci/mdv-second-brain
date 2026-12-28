@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.17.0 — 2026-12-28
+
+New ways to look before acting, and to go back to work. All of them were proposed by a user; every command that only shows something writes nothing.
+
+- **`brain resume "<card>"`**: one card to go back to, with its state, the first open box, the last proof, who holds it, and only the hand-offs and checkpoint lines that link it. It does not take the card.
+- **`brain hand-off accept`** and **`release`**: one session does the work and the others see which; with `--task` it takes the card too, both or neither. A hand-off accepted by a session at work is answered by that session (`--force` when the user says so).
+- **Proofs per destination**: a card whose work goes to several places (`task add --destination api@staging --destination client@windows`, or `task destinations`) keeps a dated proof for each, by revision. None speaks for the others, and closing the card says which are not live. Other cards are as before.
+- **`brain graph impact "<node>"`**: what to check when a node changes, with the way there, the rules, open cards and questions.
+- **`brain board diff`**: what the readers of a published page would see change. Pages published before this version count a moved card as one new and one gone.
+- **`brain health --visibility`**: whether context, search, indexes, boards, the public board and git agree on which notes may be seen; counts and reasons, no names.
+- **Previews**: `commit --dry-run` (each file, and why it goes in or stays out), `task sync --dry-run` (and `--expect <id>` to run just that), `index --plan` (how much would be archived, by kind, and what does not add up first).
+- **`status --explain`** says why this vault was chosen, **`search --explain`** why a note is a result, **`attention --new-since <date>`** lists only what appeared from a day on.
+- **`brain checkpoint`** names the fields it saved; `--receipt` reads them back, `--log` can be repeated, and it fails instead of saying "saved" when a field did not reach the file.
+
+Fixed along the way:
+
+- The logs and second copies versions up to 0.16.0 made of private notes (`*.local — Log.md`, `*.local (2).md`) were still found by `search` and the lists. They are now as private as the note; `brain health` counts them and says how many git tracks.
+- `search` did not see the headings of notes with Windows line ends.
+- An idea with the id of an archived one but other words was lost when archived.
+- A sync of the boards stopped half way by a file another program held could lose the text of a card on its way to another board. What was already written is now put back.
+- 0.16.1 never committed an ordinary note named like those leftovers (`Reboot srv.local (3).md`). Only the ones in `90_Archive/` are private now.
+- A card typed with a dot first (`.env cleanup`) got a file no list shows, and every later sync stopped there.
+- `show --section` and the state of a card no longer take a heading inside a code block for a section.
+- A blank value given to `checkpoint` saves nothing and says so.
+
 ## 0.16.1 — 2026-12-28
 
 Faults reported by a user of 0.16.0 who runs it with Codex; most of them concern Claude Code too.

@@ -15,9 +15,9 @@ test('dailyPath uses the local date', () => {
 test('ensureSessionSection is idempotent and per-session', () => {
   const { vault: v } = makeVault();
   const start = new Date(2026, 9, 21, 9, 5);
-  const a = daily.ensureSessionSection(v, 'en', 'aaaaaaaa-1111', start);
-  const b = daily.ensureSessionSection(v, 'en', 'bbbbbbbb-2222', new Date(2026, 9, 21, 10, 30));
-  daily.ensureSessionSection(v, 'en', 'aaaaaaaa-1111', start);
+  const a = daily.ensureSessionSection(v, 'en', 'aaaaaaaa-0000-4000-8000-000000000000', start);
+  const b = daily.ensureSessionSection(v, 'en', 'bbbbbbbb-0000-4000-8000-000000000000', new Date(2026, 9, 21, 10, 30));
+  daily.ensureSessionSection(v, 'en', 'aaaaaaaa-0000-4000-8000-000000000000', start);
   assert.equal(a.file, b.file);
   assert.equal(a.marker, 'session:aaaaaaaa');
   const text = read(a.file);

@@ -52,7 +52,7 @@ Any other field is a value of its node or connection: `diff` compares it, and a 
 |---|---|
 | `graph why "<node>"` | what it comes from and what asks for it, with file and line |
 | `graph path "<a>" "<b>"` | the shortest way |
-| `graph holes` | asked for but never reachable; ends nobody can reach; reachable only by a guess; reachable but of no use |
+| `graph holes` | asked for but never reachable; ends nobody can reach; never reachable and asked for only by a guess; reachable only by a guess; reachable but of no use |
 | `graph diff [<commit>]` | connections and values new, gone or changed, and nodes that can no longer be reached, against the build before or the one made at that commit |
 | `graph near "<node>" --depth 2` | the neighbourhood, as Mermaid |
 | `graph page` | one HTML file to search it |
@@ -62,7 +62,7 @@ The last 10 different builds, and the ones open cards were made on, are kept in 
 ## With the notes
 
 - `brain task add "…" --touches <node>`: when the card is done (`task done`, not a drag on the board), what changed in that node goes in its Log.
-- `brain rule add "…" --link "<a> -> <b>"`: `brain check` counts it as failed, and `graph build` says so, once that connection is gone.
+- `brain rule add "…" --link "<a> -> <b>"`: `brain check` counts it as failed, and `graph build` says so, once that connection is gone. Without a build it can read, `brain check` lists the rule as not checked.
 - `brain question add "…" --to <group> --about <node id>.<value>`: the question goes out with the value of today, and says when it is no longer that.
 
 The graph says what is possible, not what is wise, and it knows the files only: data changed elsewhere is not in it.

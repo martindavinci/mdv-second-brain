@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const state = require('./state');
-const { sid8 } = require('./daily');
+const { shortId } = require('./daily');
 
 const fileOf = (vault) => path.join(vault, '.brain', 'taken.json');
 // by name, which is one in the vault and stays when the card's project is renamed
@@ -73,7 +73,7 @@ function sessions(ctx, { now = new Date(), all = false } = {}) {
       const k = keyOf(file);
       if (open.has(k) && !own.some(([o]) => o === k)) cards.push({ name: open.get(k).name, project: open.get(k).project, written: at });
     }
-    out.push({ session: sid8(key), key, seen: new Date(seen).toISOString(), cards });
+    out.push({ session: shortId(key), key, seen: new Date(seen).toISOString(), cards });
   }
   return out.sort((a, b) => b.seen.localeCompare(a.seen));
 }
@@ -81,7 +81,7 @@ function sessions(ctx, { now = new Date(), all = false } = {}) {
 // Card (its key) → session (8 characters) for the cards live sessions other than `sid` hold.
 function byOthers(vault, sid, now = new Date()) {
   const seen = state.lastSeen(vault);
-  return new Map(Object.entries(read(vault)).filter(([, c]) => c.session !== sid && now.getTime() - (seen.get(state.safeSid(c.session)) || 0) < state.LIVE_MS).map(([k, c]) => [k, sid8(c.session)]));
+  return new Map(Object.entries(read(vault)).filter(([, c]) => c.session !== sid && now.getTime() - (seen.get(state.safeSid(c.session)) || 0) < state.LIVE_MS).map(([k, c]) => [k, shortId(c.session)]));
 }
 
 module.exports = { check, take, drop, holder, sessions, byOthers, keyOf };

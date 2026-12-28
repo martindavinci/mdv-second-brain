@@ -102,10 +102,10 @@ test('a lesson another session is placing is shown, the own one is not; it is fo
   const m = setup();
   const now = new Date(2026, 9, 21, 10, 0);
   const ask = (sid, text, hours = 0) => run(m, ['--session', sid, 'distil', text], { now: new Date(now.getTime() + hours * 3600000) });
-  assert.doesNotMatch((await ask('aaaaaaaa-1', 'restart the worker after changing the message format')).out, /another session/);
-  assert.doesNotMatch((await ask('aaaaaaaa-1', 'restart the worker after changing the message format')).out, /another session/);
-  assert.match((await ask('bbbbbbbb-2', 'after a message format change restart the worker', 1)).out, /another session is placing much the same \(look where it went before writing\):\n- session:aaaaaaaa at 10:00 — restart the worker/);
-  assert.doesNotMatch((await ask('cccccccc-3', 'the invoices need a page number', 1)).out, /another session/);
+  assert.doesNotMatch((await ask('aaaaaaaa-0000-4000-8000-000000000000', 'restart the worker after changing the message format')).out, /another session/);
+  assert.doesNotMatch((await ask('aaaaaaaa-0000-4000-8000-000000000000', 'restart the worker after changing the message format')).out, /another session/);
+  assert.match((await ask('bbbbbbbb-0000-4000-8000-000000000000', 'after a message format change restart the worker', 1)).out, /another session is placing much the same \(look where it went before writing\):\n- session:aaaaaaaa at 10:00 — restart the worker/);
+  assert.doesNotMatch((await ask('cccccccc-0000-4000-8000-000000000000', 'the invoices need a page number', 1)).out, /another session/);
   assert.doesNotMatch((await ask('dddddddd-4', 'restart the worker after changing the message format', 26)).out, /another session/);
 });
 
@@ -113,7 +113,7 @@ test('a claimed destination is named: a vault note another agent holds, a resour
   const m = setup();
   require('../scripts/lib/claims').claim(m.vault, join(m.vault, 'DECISIONS.md'), 'helper');
   require('../scripts/lib/resources').claim(m.vault, ['CLAUDE.md', 'vm'], 'session:other-ss');
-  const d = await run(m, ['--session', 'aaaaaaaa-1', 'distil', 'rename the database tables']);
+  const d = await run(m, ['--session', 'aaaaaaaa-0000-4000-8000-000000000000', 'distil', 'rename the database tables']);
   assert.match(d.out, /being written now \(wait, or pick another\):\n- DECISIONS\.md — helper until .*\n- CLAUDE\.md \(session:other-ss since /);
   assert.doesNotMatch(d.out, /- vm/);
 });

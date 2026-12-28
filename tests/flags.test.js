@@ -17,6 +17,15 @@ test('every flag the CLI reads is declared', () => {
   for (const f of used) assert.ok(declared.has(f), `flag --${f} is read by brain.js but declared nowhere`);
 });
 
+test('a flag documented with a value takes the next word as its value', () => {
+  const { parseArgs } = require('../scripts/brain');
+  for (const [key, { flags }] of Object.entries(FLAGS)) {
+    for (const [flag, what] of Object.entries(flags)) {
+      if (/^</.test(what)) assert.deepEqual([parseArgs([...key.split(' '), `--${flag}`, 'word']).flags[flag]].flat(), ['word'], `${key} --${flag}`);
+    }
+  }
+});
+
 test('every documented invocation passes the flag check', () => {
   const docs = ['skills/second-brain/SKILL.md', 'codex/skills/second-brain/SKILL.md', 'skills/second-brain/bootstrap.md', 'skills/second-brain/board.md', 'skills/second-brain/activation.md', 'skills/second-brain/places.md', 'commands/brain.md', 'README.md'];
   const groups = new Set(['task', 'issue', 'feature', 'idea', 'project', 'workspace', 'secret', 'attention', 'postmortem', 'board']);

@@ -88,8 +88,10 @@ function excludeInParent(parentTop, dir) {
   return true;
 }
 
-// Never staged, whatever the vault's .gitignore says.
-const NEVER = [':(exclude,glob)**/*.local.md', ':(exclude,glob)**/.brain/**'];
+// Never staged, whatever the vault's .gitignore says. The last ones are what versions up to 0.16.0 made of a private
+// note: the log they took out of it, and its second copy in the archive.
+const NEVER = ['*.local.md', '.brain/**', '*.local — Log.md', '*.local ([0-9]*).md'].map((p) => `:(exclude,glob)**/${p}`);
+const PRIVATE = /\.local(?: — Log| \(\d+\))?\.md$|(^|\/)\.brain\//;
 
 // Every changed path under pathspec, deleted ones too, relative to the repo (a rename is its two paths).
 function changedPaths(repo, pathspec) {
@@ -137,8 +139,7 @@ function commitPath(repo, pathspec, message, { identity, only } = {}) {
 
 // Private files git already tracks under pathspec (they must be untracked before any commit).
 function trackedPrivate(repo, pathspec) {
-  const out = run(repo, ['ls-files', '--', literal(pathspec)]);
-  return out.split('\n').filter((f) => f && (f.endsWith('.local.md') || /(^|\/)\.brain\//.test(f)));
+  return runRaw(repo, ['ls-files', '-z', '--', literal(pathspec)]).split('\0').filter((f) => PRIVATE.test(f));
 }
 
 // git mv when the file is tracked, plain rename otherwise. Never overwrites: dest must not exist.

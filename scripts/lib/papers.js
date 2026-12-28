@@ -8,7 +8,7 @@ const notes = require('./notes');
 const claims = require('./claims');
 const tasks = require('./tasks');
 const templates = require('./templates');
-const { sid8 } = require('./daily');
+const { shortId } = require('./daily');
 const { projectName, unwrapLink, ymd, parseYmd } = require('./names');
 
 const DIRS = { report: 'Reports', handoff: 'Hand-offs' };
@@ -27,7 +27,7 @@ function add(ctx, type, { title, text = '', lines = [], to, project, template })
   const plan = tasks.planNote(ctx, DIRS[type], { title, project });
   const day = ymd(nowOf(ctx));
   const model = template ? templates.own(ctx, template, { title: plan.title }) : { data: {}, body: `# ${plan.title}\n` };
-  const data = { ...model.data, type, ...(plan.title !== plan.name ? { title: plan.title } : {}), ...(ctx.sid ? { session: sid8(ctx.sid) } : {}) };
+  const data = { ...model.data, type, ...(plan.title !== plan.name ? { title: plan.title } : {}), ...(ctx.sid ? { session: shortId(ctx.sid) } : {}) };
   if (type === 'handoff') Object.assign(data, { status: 'open', ...(to ? { to } : {}) });
   else data.distilled = false;
   if (project) data.project = `[[${projectName(project)}]]`;
@@ -138,14 +138,14 @@ function mark(ctx, name, query) {
 function answer(ctx, name, text) {
   const h = pick(ctx, 'handoff', name);
   const w = wordsOf(ctx);
-  notes.append(ctx, path.relative(ctx.vault, h.file).replace(/\\/g, '/'), { section: w.answer, text: `- ${ymd(nowOf(ctx))}${ctx.sid ? `, ${w.by} ${sid8(ctx.sid)}` : ''}: ${oneLine(text)}` });
+  notes.append(ctx, path.relative(ctx.vault, h.file).replace(/\\/g, '/'), { section: w.answer, text: `- ${ymd(nowOf(ctx))}${ctx.sid ? `, ${w.by} ${shortId(ctx.sid)}` : ''}: ${oneLine(text)}` });
   setData(ctx, h.file, { status: 'done' });
   return { name: h.name, file: h.file };
 }
 
 // One line for the session context: the open hand-offs of the other sessions, those of the folder's project first.
 function waitingLine(ctx, sid, project) {
-  const mine = sid8(sid);
+  const mine = shortId(sid);
   const rank = (h) => (project && (h.project || '').toLowerCase() === project.toLowerCase() ? 0 : 1);
   const all = list(ctx, 'handoff', { pending: true }).filter((h) => h.session !== mine).sort((a, b) => rank(a) - rank(b));
   if (!all.length) return null;

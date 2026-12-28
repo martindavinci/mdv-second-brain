@@ -145,16 +145,16 @@ test('F5 withLock is re-entrant, waits, and breaks stale locks', () => {
 
 test('F5 checkpoint rewrites only this session’s section', async () => {
   const { cfgFile, code, vault: v } = makeVault();
-  daily.ensureSessionSection(v, 'en', 'aaaaaaaa-1', new Date());
-  daily.ensureSessionSection(v, 'en', 'bbbbbbbb-2', new Date());
-  const r = await cli(cfgFile, code, '--session', 'aaaaaaaa-1', 'checkpoint', '--status', 'parser done', '--next', 'tests', '--log', 'wired the CLI');
+  daily.ensureSessionSection(v, 'en', 'aaaaaaaa-0000-4000-8000-000000000000', new Date());
+  daily.ensureSessionSection(v, 'en', 'bbbbbbbb-0000-4000-8000-000000000000', new Date());
+  const r = await cli(cfgFile, code, '--session', 'aaaaaaaa-0000-4000-8000-000000000000', 'checkpoint', '--status', 'parser done', '--next', 'tests', '--log', 'wired the CLI');
   assert.equal(r.code, 0, r.err);
   const text = read(daily.dailyPath(v, new Date()));
   const mine = markers.getSection(text, 'session:aaaaaaaa');
   assert.match(mine, /- Status: parser done\n- Next: tests\n- Open: —/);
   assert.match(mine, /Log:\n- \d\d:\d\d started\n- \d\d:\d\d wired the CLI/);
   assert.match(markers.getSection(text, 'session:bbbbbbbb'), /- Status: just started/);
-  assert.ok(fs.existsSync(join(v, '.brain', 'state', 'aaaaaaaa-1.cli')));
+  assert.ok(fs.existsSync(join(v, '.brain', 'state', 'aaaaaaaa-0000-4000-8000-000000000000.cli')));
 });
 
 // --- F6: merge keeps board head prose and hand-written split indexes ---

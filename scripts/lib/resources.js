@@ -1,6 +1,6 @@
 'use strict';
 // Claims on shared resources (a build machine, an upload, a test device): one holder at a time, seen by every session
-// of the workspace. Kept in .brain/resources.json (never in git). A holder is an agent id or `session:<sid8>`.
+// of the workspace. Kept in .brain/resources.json (never in git). A holder is an agent id or `session:<short id>`.
 const fs = require('node:fs');
 const path = require('node:path');
 const lock = require('./lock');

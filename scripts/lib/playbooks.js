@@ -117,36 +117,42 @@ function units(repoDir, glob) {
   }));
 }
 
+// The start of a file, and whether that is all of it.
 function head(file) {
   let fd;
   try {
     fd = fs.openSync(file, 'r');
     const buf = Buffer.alloc(MAX_BYTES);
     const n = fs.readSync(fd, buf, 0, MAX_BYTES, 0);
-    return buf.subarray(0, n).toString('utf8');
+    return { text: buf.subarray(0, n).toString('utf8'), whole: fs.fstatSync(fd).size <= n };
   } catch {
-    return '';
+    return { text: '', whole: true };
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
+// true, false, or null when it is not in the part that was read.
 const contains = (file, p) => {
-  const text = head(file);
-  return p instanceof RegExp ? p.test(text) : text.includes(p);
+  const { text, whole } = head(file);
+  return (p instanceof RegExp ? p.test(text) : text.includes(p)) || (whole ? false : null);
 };
 
+// `unsure`: the units where a text that must not be there may be, past the part of a file that is read.
 function evaluate(repoDir, check) {
   const us = units(repoDir, check.glob);
   if (!us.length) return { ok: false, failing: ['(nothing matches)'] };
+  const unsure = [];
   const failing = us
     .filter((u) => {
       if (check.op === 'exists') return !u.files.length;
-      const hit = u.files.some((f) => contains(f, check.pattern));
+      const found = [];
+      const hit = u.files.some((f) => found[found.push(contains(f, check.pattern)) - 1]);
+      if (check.op === 'lacks' && !hit && found.includes(null)) unsure.push(u.unit);
       return check.op === 'has' ? !hit : hit;
     })
     .map((u) => u.unit);
-  return { ok: !failing.length, failing };
+  return { ok: !failing.length && !unsure.length, failing, ...(unsure.length ? { unsure } : {}) };
 }
 
 function walk(dir, out = []) {
@@ -210,10 +216,10 @@ function run(vault, hub, repoDir, pbs = loadPlaybooks(vault)) {
     if (w.playbooks.has(name.toLowerCase())) continue;
     const p = pbs.get(name.toLowerCase());
     if (!p) {
-      results.push({ playbook: name, missing: true, total: 0, failed: [], waived: [], broken: [] });
+      results.push({ playbook: name, missing: true, total: 0, failed: [], unchecked: [], waived: [], broken: [] });
       continue;
     }
-    const r = { playbook: p.name, total: p.checks.length, failed: [], waived: [], broken: [...p.broken] };
+    const r = { playbook: p.name, total: p.checks.length, failed: [], unchecked: [], waived: [], broken: [...p.broken] };
     for (const c of p.checks) {
       if (ids.has(c.id)) r.broken.push({ id: c.id, reason: `same id as a check of [[${ids.get(c.id)}]]` });
       ids.set(c.id, p.name);
@@ -221,8 +227,12 @@ function run(vault, hub, repoDir, pbs = loadPlaybooks(vault)) {
         r.waived.push(c.id);
         continue;
       }
-      const units = evaluate(repoDir, c).failing.filter((u) => !w.units.has(`${c.id}@${u}`));
+      const found = evaluate(repoDir, c);
+      const kept = (us) => us.filter((u) => !w.units.has(`${c.id}@${u}`));
+      const units = kept(found.failing);
       if (units.length) r.failed.push({ id: c.id, units });
+      const unsure = kept(found.unsure || []);
+      if (unsure.length) r.unchecked.push({ id: c.id, units: unsure });
     }
     results.push(r);
   }
@@ -246,10 +256,11 @@ function contextLine(results) {
   const parts = results.map((r) => {
     if (r.missing) return `[[${r.playbook}]] — not found in ${NOTES}/`;
     const broken = r.broken.length ? `, ${r.broken.length} broken lines` : '';
-    if (!r.failed.length) return `[[${r.playbook}]] — ${r.total} checks ok${broken}`;
-    return `[[${r.playbook}]] — ${r.failed.length} of ${r.total} checks failing: ${r.failed.map((f) => `${f.id}${f.units.length && f.units[0] !== '.' ? ` (${f.units.join(', ')})` : ''}`).join(', ')}${broken}`;
+    const open = r.unchecked && r.unchecked.length ? `, ${r.unchecked.length} not checked` : '';
+    if (!r.failed.length) return `[[${r.playbook}]] — ${r.total - (open ? r.unchecked.length : 0)} checks ok${open}${broken}`;
+    return `[[${r.playbook}]] — ${r.failed.length} of ${r.total} checks failing: ${r.failed.map((f) => `${f.id}${f.units.length && f.units[0] !== '.' ? ` (${f.units.join(', ')})` : ''}`).join(', ')}${open}${broken}`;
   });
-  const anyFailed = results.some((r) => r.missing || r.failed.length || r.broken.length);
+  const anyFailed = results.some((r) => r.missing || r.failed.length || r.broken.length || (r.unchecked && r.unchecked.length));
   const tail = anyFailed ? '; brain check for details' : `; follow ${results.length > 1 ? 'them' : 'it'} for new work and releases`;
   const line = `playbooks: ${parts.join('; ')}`;
   return line.length + tail.length > MAX_LINE ? `${line.slice(0, MAX_LINE - tail.length - 1)}…${tail}` : line + tail;

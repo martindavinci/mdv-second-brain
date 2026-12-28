@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
 const { defaults } = require('./config');
-const { parseYmd } = require('./names');
+const { isPrivate, parseYmd } = require('./names');
 const projects = require('./projects');
 
 const budgetsOf = (ctx) => ({ ...defaults().budgets, ...(ctx.budgets || {}) });
@@ -36,7 +36,7 @@ function check(ctx) {
     if (!fs.existsSync(dir)) continue;
     for (const f of fs.readdirSync(dir)) {
       const file = path.join(dir, f);
-      if (!f.endsWith('.md') || file === hub) continue;
+      if (!f.endsWith('.md') || isPrivate(f) || file === hub) continue;
       const text = fs.readFileSync(file, 'utf8');
       if (frontmatter.parse(text).data.type !== 'postmortem') over(file, text.length, b.note);
     }

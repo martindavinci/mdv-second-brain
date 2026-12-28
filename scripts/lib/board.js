@@ -85,14 +85,22 @@ function cards(lane) {
 
 const isSubLine = (l) => l !== undefined && /^\s+\S/.test(l);
 
+// Where the card ends: its line and what is indented under it, also past blank lines.
 function cardSpan(lane, index) {
   let end = index + 1;
-  while (isSubLine(lane.lines[end])) end++;
-  return end;
+  for (;;) {
+    let next = end;
+    while (next < lane.lines.length && !lane.lines[next].trim()) next++;
+    if (!isSubLine(lane.lines[next])) return end;
+    end = next + 1;
+  }
 }
 
+// "In Progress (5)" (the Kanban plugin keeps a lane's limit in its title) → "In Progress".
+const laneName = (title) => String(title).replace(/\s*\(\d+\)\s*$/, '').trim();
+
 function laneStatus(title) {
-  return SYNONYMS[String(title).trim().toLowerCase()] || null;
+  return SYNONYMS[laneName(title).toLowerCase()] || null;
 }
 
 function findLaneByStatus(b, status) {
@@ -156,7 +164,7 @@ function emptyArchiveBoard() {
 }
 
 module.exports = {
-  LANES, STATUSES, emptyBoard, emptyArchiveBoard, parseBoard, serializeBoard, cards, laneStatus, findLaneByStatus,
+  LANES, STATUSES, emptyBoard, emptyArchiveBoard, parseBoard, serializeBoard, cards, laneName, laneStatus, findLaneByStatus,
   appendCard, appendCardLines, ensureLane, ensureStatusLane, removeCardByLink, cardLine, linkOf, cardSpan,
   LINK, DATE, TAG, splitMeta, setDate,
 };

@@ -8,7 +8,8 @@ const { ymd } = require('./names');
 
 const KEEP_MS = 30 * 86400000;
 const GAP_MS = 5 * 60000;
-// a step still running after this long belongs to a session that ended without `step end`: not counted
+// a step still running after this long belongs to a session that ended without `step end`: not counted, also once the
+// next step of the session starts (`left`: when)
 const STALE_MS = 12 * 3600000;
 const fileOf = (vault) => path.join(vault, '.brain', 'steps.json');
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -28,9 +29,9 @@ function write(vault, list) {
   fs.writeFileSync(fileOf(vault), JSON.stringify(list, null, 2) + '\n');
 }
 
-function closeOpen(list, session, now) {
-  const open = list.filter((s) => s.session === session && !s.end);
-  for (const s of open) s.end = now.toISOString();
+function closeOpen(list, session, now, { next = false } = {}) {
+  const open = list.filter((s) => s.session === session && !s.end && !s.left);
+  for (const s of open) s[next && now.getTime() - t(s.start) > STALE_MS ? 'left' : 'end'] = now.toISOString();
   return open[open.length - 1] || null;
 }
 
@@ -38,7 +39,7 @@ function closeOpen(list, session, now) {
 function start(vault, { session, name, now = new Date() }) {
   return lock.withLock(vault, () => {
     const list = read(vault).filter((s) => now.getTime() - t(s.start) <= KEEP_MS);
-    const ended = closeOpen(list, session, now);
+    const ended = closeOpen(list, session, now, { next: true });
     const started = { session, name: String(name).replace(/\s+/g, ' ').trim(), start: now.toISOString(), end: null };
     list.push(started);
     write(vault, list);
@@ -65,9 +66,9 @@ function fmt(ms) {
 // "untracked" (not across sessions), markers placed after the row they fall in, then totals by name.
 function timeline(entries, { from, now = new Date(), markers = [], gaps = true }) {
   const steps = entries
-    .filter((s) => (s.end ? t(s.end) : now.getTime()) > from.getTime())
+    .filter((s) => (s.end || s.left ? t(s.end || s.left) : now.getTime()) > from.getTime())
     .sort((a, b) => t(a.start) - t(b.start))
-    .map((s) => ({ name: s.name, session: s.session, start: t(s.start), end: s.end ? t(s.end) : null }));
+    .map((s) => ({ name: s.name, session: s.session, start: t(s.start), end: s.end ? t(s.end) : null, ...(s.left ? { left: true } : {}) }));
   const rows = [];
   for (const s of steps) {
     const prev = rows.filter((r) => !r.gap && r.session === s.session).pop();
@@ -76,7 +77,7 @@ function timeline(entries, { from, now = new Date(), markers = [], gaps = true }
   }
   rows.sort((a, b) => a.start - b.start || (a.gap ? -1 : 1));
   for (const r of rows) {
-    r.stale = r.end === null && now.getTime() - r.start > STALE_MS;
+    r.stale = r.end === null && (!!r.left || now.getTime() - r.start > STALE_MS);
     // a step begun before `from` counts from it
     r.ms = r.stale ? null : (r.end === null ? now.getTime() : r.end) - Math.max(r.start, from.getTime());
   }
@@ -111,7 +112,7 @@ function text(tl, { title, sessions = false } = {}) {
 }
 
 // The session's checkpoint log lines ("- HH:MM text") in the dailies from `from` to now.
-function checkpointMarks(vault, sid8, from, now = new Date()) {
+function checkpointMarks(vault, session, from, now = new Date()) {
   const { sessionsIn } = require('./daily');
   const out = [];
   for (let d = new Date(from.getFullYear(), from.getMonth(), from.getDate()); d <= now; d.setDate(d.getDate() + 1)) {
@@ -121,7 +122,7 @@ function checkpointMarks(vault, sid8, from, now = new Date()) {
     } catch {
       continue;
     }
-    for (const s of sessionsIn(raw.replace(/\r\n/g, '\n')).filter((x) => x.id === sid8)) {
+    for (const s of sessionsIn(raw.replace(/\r\n/g, '\n')).filter((x) => x.id === session)) {
       for (const line of s.body.split('\n')) {
         const m = /^- (\d{2}):(\d{2}) (.*)$/.exec(line);
         if (!m || /^(started|avviata|iniziata)$/i.test(m[3].trim())) continue;

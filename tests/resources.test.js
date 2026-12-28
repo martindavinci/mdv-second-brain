@@ -49,7 +49,7 @@ test('othersLine names what other holders keep; empty when only mine', () => {
   assert.equal(resources.othersLine(vault, 'session:bbbb2222', at(14, 30)), 'held by others: vm (session:aaaa1111 since 14:00, until done: deploy) — do not use these; wait, or ask');
 });
 
-async function cli(m, args, sid = 'sess-aaaa1111-x', now = at(14)) {
+async function cli(m, args, sid = 'aaaa1111-0000-4000-8000-000000000000', now = at(14)) {
   const o = io();
   const code = await main(['--config', m.cfgFile, '--session', sid, ...args], { cwd: m.code, ...o, now });
   return { code, text: o.text(), err: o.errText() };
@@ -59,15 +59,15 @@ test('brain claim / release / claims between two sessions', async () => {
   const m = makeVault();
   let r = await cli(m, ['claim', 'vm', '--note', 'deploy']);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.text, /^claimed vm for session:sess-aaa until done/);
-  r = await cli(m, ['claim', 'vm'], 'sess-bbbb2222-y');
+  assert.match(r.text, /^claimed vm for session:aaaa1111 until done/);
+  r = await cli(m, ['claim', 'vm'], 'bbbb2222-0000-4000-8000-000000000000');
   assert.equal(r.code, 9);
-  assert.match(r.err, /vm is held by session:sess-aaa since 14:00 \(deploy\) — wait, or ask that session or the user to release it/);
-  r = await cli(m, ['claims'], 'sess-bbbb2222-y');
-  assert.match(r.text, /- vm — session:sess-aaa since 14:00, until done: deploy/);
-  r = await cli(m, ['release', 'vm'], 'sess-bbbb2222-y');
+  assert.match(r.err, /vm is held by session:aaaa1111 since 14:00 \(deploy\) — wait, or ask that session or the user to release it/);
+  r = await cli(m, ['claims'], 'bbbb2222-0000-4000-8000-000000000000');
+  assert.match(r.text, /- vm — session:aaaa1111 since 14:00, until done: deploy/);
+  r = await cli(m, ['release', 'vm'], 'bbbb2222-0000-4000-8000-000000000000');
   assert.equal(r.code, 9);
-  r = await cli(m, ['release', 'vm', '--force'], 'sess-bbbb2222-y');
+  r = await cli(m, ['release', 'vm', '--force'], 'bbbb2222-0000-4000-8000-000000000000');
   assert.match(r.text, /released vm/);
   r = await cli(m, ['claim', 'vm', '--until', 'later']);
   assert.equal(r.code, 2);

@@ -124,7 +124,7 @@ function sync(ctx, oversize) {
 
 // The notes over their budget that no other session has claimed.
 function unclaimed(vault, sid, now = new Date()) {
-  const me = sid && require('./daily').sid8(sid);
+  const me = sid && require('./daily').shortId(sid);
   const taken = new Set(require('./claims').list(vault, now).filter((c) => c.session && c.session !== me).map((c) => c.file));
   return JSON.parse(fs.readFileSync(path.join(vault, '.brain', 'oversize.json'), 'utf8')).filter((x) => !taken.has(x.file));
 }

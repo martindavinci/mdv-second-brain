@@ -1,16 +1,37 @@
 'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const templates = require('./templates');
 const markers = require('./markers');
 const git = require('./git');
 const lock = require('./lock');
+const state = require('./state');
 const { ymd, parseYmd } = require('./names');
 
 const dailyDir = (vault) => path.join(vault, '00_Inbox', 'Daily');
 const archiveDir = (vault) => path.join(vault, '90_Archive', 'Daily');
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-const sid8 = (sid) => String(sid).slice(0, 8);
+// The name of a session in the notes and in what the sessions share. The first 8 characters say who it is only when they
+// are random, as in Claude Code's ids (UUID version 4). Codex's start with the time (version 7), the same for two sessions
+// opened within a minute: those, and ids of any other form, get a piece of a hash too.
+const RANDOM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function shortId(sid) {
+  const id = state.safeSid(sid);
+  if (id.length <= 8 || RANDOM_ID.test(id)) return id.slice(0, 8);
+  return `${id.slice(0, 8)}-${crypto.createHash('sha1').update(id).digest('hex').slice(0, 6)}`;
+}
+const markerOf = (sid) => `session:${shortId(sid)}`;
+
+// The markers a session's section may have: its own, and the first 8 characters alone, as every session's was up to
+// 0.16.0, when no other session known here begins with them (it could be either's).
+function markersOf(vault, sid) {
+  const own = markerOf(sid);
+  const start = state.safeSid(sid).slice(0, 8);
+  if (own === `session:${start}`) return [own];
+  const alike = [...state.lastSeen(vault).keys()].filter((k) => k !== state.safeSid(sid) && k.startsWith(start));
+  return alike.length ? [own] : [own, `session:${start}`];
+}
 const CHECKPOINT = /^- (Status|Stato|Next|Open|Aperto):/i;
 // the field of a checkpoint line whatever the vault's language
 const FIELDS = { status: 'status', stato: 'status', next: 'next', open: 'open', aperto: 'open' };
@@ -27,7 +48,7 @@ function dailyPath(vault, date) {
 // looked at too (a session resumed after its daily was rolled over); of the copies of one day the last is the newest.
 // Days before `fromYmd` (the one the session started) are not read.
 function previousSection(vault, sid, beforeYmd, fromYmd = '') {
-  const marker = `session:${sid8(sid)}`;
+  const names = markersOf(vault, sid);
   const found = [];
   for (const dir of [dailyDir(vault), archiveDir(vault)]) {
     let files = [];
@@ -41,8 +62,9 @@ function previousSection(vault, sid, beforeYmd, fromYmd = '') {
   }
   found.sort((x, y) => y.day.localeCompare(x.day) || y.n - x.n);
   for (const f of found) {
-    const body = markers.getSection(fs.readFileSync(f.file, 'utf8'), marker);
-    if (body !== null && body !== undefined) return { name: path.basename(f.file, '.md'), body };
+    const text = fs.readFileSync(f.file, 'utf8');
+    const marker = names.find((m) => markers.hasSection(text, m));
+    if (marker) return { name: path.basename(f.file, '.md'), body: markers.getSection(text, marker) };
   }
   return null;
 }
@@ -53,12 +75,13 @@ function previousSection(vault, sid, beforeYmd, fromYmd = '') {
 function ensureSessionSection(vault, lang, sid, date, { startedAt } = {}) {
   const day = new Date(date);
   const file = dailyPath(vault, day);
-  const marker = `session:${sid8(sid)}`;
+  const marker = markerOf(sid);
   // read-modify-write under the vault lock: parallel sessions append to the same daily
   return lock.withLock(vault, () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     let text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : templates.fill(templates.load(lang, 'daily.md'), { date: ymd(day) });
-    if (markers.hasSection(text, marker)) return { file, marker, continuedFrom: null };
+    const there = markersOf(vault, sid).find((m) => markers.hasSection(text, m));
+    if (there) return { file, marker: there, continuedFrom: null };
     const start = startedAt && ymd(new Date(startedAt)) === ymd(day) ? new Date(startedAt) : day;
     const previous = previousSection(vault, sid, ymd(day), startedAt ? ymd(new Date(startedAt)) : undefined);
     const [heading, ...rest] = templates.fill(templates.load(lang, 'session.md'), { time: hhmm(start) }).replace(/\n+$/, '').split('\n');
@@ -124,10 +147,10 @@ function dailyFiles(vault) {
 }
 
 function lastSessionState(vault, excludeSid, budget = 600) {
-  const skip = sid8(excludeSid || '');
+  const skip = excludeSid ? markersOf(vault, excludeSid) : [];
   for (const f of dailyFiles(vault)) {
     const sessions = sessionsIn(fs.readFileSync(path.join(dailyDir(vault), f), 'utf8')).reverse();
-    const found = sessions.find((s) => s.id !== skip);
+    const found = sessions.find((s) => !skip.includes(`session:${s.id}`));
     if (!found) continue;
     const lines = found.body.split('\n').filter((l) => CHECKPOINT.test(l));
     const text = [`${f.replace(/\.md$/, '')} ${found.heading}`.trim(), ...lines].join('\n');
@@ -168,4 +191,4 @@ function rollover(vault, now = new Date(), days = 7) {
   return moved;
 }
 
-module.exports = { dailyPath, ensureSessionSection, previousSection, checkpoint, lastSessionState, ownState, rollover, sessionsIn, sid8 };
+module.exports = { dailyPath, ensureSessionSection, previousSection, checkpoint, lastSessionState, ownState, rollover, sessionsIn, shortId, markerOf };

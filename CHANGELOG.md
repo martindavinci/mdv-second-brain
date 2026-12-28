@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+Faults reported by a user of 0.16.0 who runs it with Codex; most of them concern Claude Code too.
+
+- **Codex sessions opened within a minute of each other** shared one name, because their ids start with the time: they wrote over each other's checkpoint and steps, could release each other's resources and did not see each other's hand-offs. They now have names of their own (`019b6a10-3f2a1c`). Claude Code's ids are random and keep their 8 characters. A section written before under the short name goes on when only one session can own it; a resource or a note a Codex session claimed before the update is freed with `--force` or when it expires.
+- **`brain checkpoint --open "<text>"`** lost its text and still said "checkpoint saved" (only `--open="<text>"` worked). A value left out, or text outside a flag, now saves nothing and says so.
+- **Private notes** (`*.local.md`) in `Tasks/`, `Issues/` and `Features/` got a card, went in the indexes, and a long Log was moved to a file that was no longer private and could be committed. The upkeep no longer touches them, and what older versions took out of them is never committed. If your vault had such a note, look for `*.local — Log.md` in `90_Archive/` and in its git history.
+- **Two cards of one note** become one with the lines, tags and dates of both; until now those of the second were lost.
+- **Two ideas with the same words** under two projects are both archived; one was lost.
+- **`brain question import`**: reading the same export again could answer the same question of another project. The heading decides; when the file does not say which project, nothing is written and the question is listed.
+- **A title typed on a project's own board** that is the title of another project's card no longer moves that card: it stays as typed, and `sync`, `index` and `commit` say so. A link still means that card.
+- **Boards of the Kanban plugin**: a lane with a card limit, "In Progress (5)", is that lane; what is indented under a card goes with it also past a blank line.
+- **`brain project rename`** takes along the project's graph (settings and builds), its questions, switches and rules, and the links with a path.
+- **`brain check`** says what it could not check: a rule whose graph has no readable build, a text that must not be in a file too long to read whole. With `--json`: `complete` and `unchecked`.
+- **`brain graph holes`**: a node only a guess asks for is listed apart, not as a hole.
+- **`brain recap --project --since`** names only the notes of that project.
+- **A step left open** for over 12 hours stays out of the totals also after the next one starts.
+- **The vault's lock**: a command still at work keeps it past ten minutes, and no command removes the lock of another.
+
 ## 0.16.0 — 2026-12-27
 
 - **The dependency graph of a project**: `brain graph` answers "if I touch this, what breaks?" with connections read from the project's own files. A command of the project prints nodes and connections as JSON (docs/graph-format.md); `graph setup` says which, `graph build` runs it.

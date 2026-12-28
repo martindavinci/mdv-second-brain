@@ -167,6 +167,12 @@ const keyOf = (cmd, sub) => (GROUPS[cmd] && sub && FLAGS[`${cmd} ${sub}`] ? `${c
 class UsageError extends Error {}
 
 // Throws for a flag the command does not take. Unknown commands and subcommands are the caller's error.
+// Whether a flag takes a text in this command, even if it is a yes or no in another (`checkpoint --open`, `idea list --open`).
+function takesText(cmd, sub, flag) {
+  const key = keyOf(cmd, sub);
+  return !!key && /^</.test(FLAGS[key].flags[flag] || '');
+}
+
 function checkFlags(cmd, sub, flags) {
   const key = keyOf(cmd, sub);
   if (!key) return;
@@ -196,4 +202,4 @@ function commandList() {
   return lines.join('\n');
 }
 
-module.exports = { FLAGS, GLOBAL_FLAGS, GROUPS, COMMANDS, UsageError, checkFlags, helpFor, subcommandList, commandList };
+module.exports = { FLAGS, GLOBAL_FLAGS, GROUPS, COMMANDS, UsageError, takesText, checkFlags, helpFor, subcommandList, commandList };

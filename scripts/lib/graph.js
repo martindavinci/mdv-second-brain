@@ -65,6 +65,17 @@ function builds(vault, project) {
   }
 }
 
+// The folder of a project's builds, whatever the case it was typed in, or null.
+function buildsDir(vault, project) {
+  try {
+    const root = path.dirname(dirOf(vault, project));
+    const name = fs.readdirSync(root).find((n) => lower(n) === lower(project));
+    return name ? path.join(root, name) : null;
+  } catch {
+    return null;
+  }
+}
+
 function load(vault, project, id) {
   try {
     return JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(dirOf(vault, project), `${id}.json.gz`))).toString('utf8'));
@@ -208,12 +219,16 @@ function reachable(graph, settings) {
 
 function holes(graph, settings) {
   const { sure, maybe } = reachable(graph, settings);
-  const asks = new Map([...group(graph.edges.filter(on), 'from')].map(([id, es]) => [id, es.map((e) => e.to)]));
+  const asked = (es) => new Map([...group(es, 'from')].map(([id, own]) => [id, own.map((e) => e.to)]));
+  const asks = asked(graph.edges.filter(on));
+  // a guess that something asks for a node is no proof that it is missed
+  const needs = asked(graph.edges.filter((e) => on(e) && e.sure !== false));
   const end = (n) => listed(settings.end || [], n);
   const wanted = (n) => asks.has(n.id);
   return {
-    unreachable: graph.nodes.filter((n) => !maybe.has(n.id) && wanted(n)).map((n) => ({ ...n, asks: asks.get(n.id) })),
-    ends: graph.nodes.filter((n) => !maybe.has(n.id) && !wanted(n) && end(n)),
+    unreachable: graph.nodes.filter((n) => !maybe.has(n.id) && needs.has(n.id)).map((n) => ({ ...n, asks: needs.get(n.id) })),
+    ends: graph.nodes.filter((n) => !maybe.has(n.id) && !needs.has(n.id) && end(n)),
+    guessed: graph.nodes.filter((n) => !maybe.has(n.id) && !needs.has(n.id) && !end(n) && wanted(n)).map((n) => ({ ...n, asks: asks.get(n.id) })),
     doubtful: graph.nodes.filter((n) => maybe.has(n.id) && !sure.has(n.id) && (wanted(n) || end(n))),
     useless: graph.nodes.filter((n) => maybe.has(n.id) && !wanted(n) && !end(n)),
   };
@@ -391,4 +406,4 @@ function compared(graph, about) {
   return { key, was, now: valueOf(graph, key) };
 }
 
-module.exports = { KEEP, runReader, compared, normalize, builds, build, latest, earlier, load, find, label, place, on, reachable, holes, shortest, near, mermaid, diff, diffLines, parseLink, brokenRules, valueOf };
+module.exports = { buildsDir, dirOf, KEEP, runReader, compared, normalize, builds, build, latest, earlier, load, find, label, place, on, reachable, holes, shortest, near, mermaid, diff, diffLines, parseLink, brokenRules, valueOf };

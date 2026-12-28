@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const board = require('./board');
-const { projectName, unwrapLink, ymd } = require('./names');
+const { isPrivate, projectName, unwrapLink, ymd } = require('./names');
 
 const DEFAULTS = { title: null, lang: null, accent: '#0b5d63', doneMax: 12, staleDays: 14, skipColumns: ['Discarded', 'Archive'], skipTags: ['internal'], lintWords: [] };
 // tags for who works in the vault: the card shows, they do not
@@ -77,9 +77,6 @@ function parseCard(raw) {
   return { title, text, date: date ? date[1] || date[2] : null, tags, link: link || null, alias: bar >= 0 ? m[0].slice(bar + 1, -2).trim() : null, bare };
 }
 
-// "In Progress (5)" (the Kanban plugin keeps a lane's limit in its title) → "In Progress".
-const laneName = (title) => title.replace(/\s*\(\d+\)$/, '').trim();
-
 const COLOR = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%/]+\))$/i;
 
 // The colours the board gives its tags in Obsidian (`tag-colors` of its settings), by tag, lower case.
@@ -98,18 +95,6 @@ function tagColors(B) {
     if (Object.keys(own).length) out[lower(c.tagKey.replace(/^#/, ''))] = own;
   }
   return out;
-}
-
-// The card's line and what is under it, also past a blank line in the middle (a tag there still speaks for the card).
-function cardLines(lane, index) {
-  let end = board.cardSpan(lane, index);
-  for (;;) {
-    let next = end;
-    while (next < lane.lines.length && !lane.lines[next].trim()) next++;
-    if (next === end || !/^\s+\S/.test(lane.lines[next] || '')) return lane.lines.slice(index, end);
-    end = next + 1;
-    while (/^\s+\S/.test(lane.lines[end] || '')) end++;
-  }
 }
 
 const strings = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[\s,]+/) : []).map((t) => String(t).replace(/^#/, '')).filter(Boolean);
@@ -143,7 +128,7 @@ function collect(ctx, { project = null, settings: s = DEFAULTS, read = noteReade
     const split = !!want && !pb.project && require('./boards').isSplit(ctx, project);
     colors = { ...colors, ...tagColors(pb.B) };
     for (const lane of pb.B.lanes) {
-      const name = laneName(lane.title);
+      const name = board.laneName(lane.title);
       const status = board.laneStatus(name);
       const skipLane = s.skipColumns.some((c) => lower(c) === lower(name));
       const cards = [];
@@ -152,8 +137,8 @@ function collect(ctx, { project = null, settings: s = DEFAULTS, read = noteReade
         const data = note ? note.data : {};
         if (want && !own && !(note && lower(note.project || '') === want)) continue;
         // a tag on a sub-line, or on the note, speaks for the card too
-        const all = [...tagsOf(cardLines(lane, c.index).join('\n')), ...(note ? note.tags : [])];
-        if (skipLane || unwrapLink(data.distils) || all.some((t) => covers(s.skipTags, t))) {
+        const all = [...tagsOf(lane.lines.slice(c.index, board.cardSpan(lane, c.index)).join('\n')), ...(note ? note.tags : [])];
+        if (skipLane || (c.link && isPrivate(c.link)) || unwrapLink(data.distils) || all.some((t) => covers(s.skipTags, t))) {
           hidden++;
           continue;
         }

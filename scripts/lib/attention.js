@@ -296,7 +296,7 @@ function addQuestion(vault, { session = null, text, project = null, now = new Da
 // A question's id and firstSeen are its own: it never leaves the queue by itself, so it is one episode.
 function questionItems(vault, brain = () => null) {
   return readQuestions(vault).map((q) => ({
-    ...item('question', { ref: q.id, project: q.project || null, title: q.text, detail: `queued ${String(q.at).slice(0, 10)}${q.session ? ` by session ${String(q.session).slice(0, 8)}` : ''}`, actions: [brain('Mark as answered', ['attention', 'done', q.id])] }),
+    ...item('question', { ref: q.id, project: q.project || null, title: q.text, detail: `queued ${String(q.at).slice(0, 10)}${q.session ? ` by session ${require('./daily').shortId(q.session)}` : ''}`, actions: [brain('Mark as answered', ['attention', 'done', q.id])] }),
     id: q.id,
     start: q.at,
   }));

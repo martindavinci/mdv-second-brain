@@ -107,6 +107,14 @@ function add(ctx, kind, text, fields = {}) {
   return { file, line, n: entries(ctx, kind).length };
 }
 
+// The text of a list with the entries of a project under its new name.
+function renameProject(kind, text, from, to) {
+  return text.split('\n').map((l) => {
+    const e = parseLine(kind, l);
+    return e && e.project && e.project.toLowerCase() === from.toLowerCase() ? lineOf(kind, { ...e, project: to }) + (l.endsWith('\r') ? '\r' : '') : l;
+  }).join('\n');
+}
+
 // Changes the one open entry with this number, or holding this text.
 function change(ctx, kind, query, fn) {
   const open = list(ctx, kind);
@@ -136,4 +144,4 @@ function text(kind, e) {
   return `${head}${e.checked ? ` — checked ${e.checked}` : ' — never checked'}${e.closed ? ` → ${note(e.closed)}` : ''}${e.link ? `\n  connection: ${e.link}` : ''}${e.check ? `\n  check: ${e.check}` : ''}`;
 }
 
-module.exports = { DAYS, add, list, close, verify, text, since };
+module.exports = { DAYS, renameProject, add, list, close, verify, text, since };

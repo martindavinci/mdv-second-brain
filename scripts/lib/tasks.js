@@ -9,7 +9,7 @@ const git = require('./git');
 const state = require('./state');
 const claims = require('./claims');
 const notes = require('./notes');
-const { noteName, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd } = require('./names');
+const { noteName, isPrivate, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd } = require('./names');
 
 const KINDS = { task: 'Tasks', issue: 'Issues', feature: 'Features' };
 const ITEM_KINDS = ['task', 'issue'];
@@ -57,7 +57,7 @@ function scanNotes(vault) {
 // The file names a name or a title may have: as typed, as a file name, as 0.10 cut it, as 0.9 named it (slashes dropped).
 function nameKeys(name) {
   const keys = [String(name)];
-  for (const f of [noteName, hardCutName, legacyNoteName]) {
+  for (const f of [noteName, hardCutName, legacyNoteName, ordinaryName]) {
     try {
       keys.push(f(name));
     } catch {}
@@ -87,9 +87,15 @@ function lookup(idx, name) {
   return null;
 }
 
+// "Fix printer.local" is not a private note: as a file name it would be one.
+function ordinaryName(title) {
+  const name = noteName(title);
+  return isPrivate(name) ? name.replace(/\.local$/, ' local') : name;
+}
+
 // The file name of a new note: its title's, with a number when another title was cut to the same one.
 function freeName(idx, title) {
-  const name = noteName(title);
+  const name = ordinaryName(title);
   if (!isShortened(title)) return name;
   let free = name;
   for (let n = 2; idx.has(lower(free)); n++) free = `${name} ${n}`;
@@ -130,7 +136,8 @@ function findNotes(vault, name) {
   return [];
 }
 
-// Files in every Tasks/ and Issues/ folder (10_Notes and each project).
+// Files in every Tasks/ and Issues/ folder (10_Notes and each project), the user's private notes left out: every list,
+// index, board and upkeep starts from here.
 function itemFiles(vault, kinds = ITEM_KINDS) {
   const dirs = [];
   for (const k of kinds) dirs.push(path.join(vault, '10_Notes', KINDS[k]));
@@ -142,7 +149,7 @@ function itemFiles(vault, kinds = ITEM_KINDS) {
   const out = [];
   for (const d of dirs) {
     try {
-      for (const f of fs.readdirSync(d)) if (f.endsWith('.md')) out.push(path.join(d, f));
+      for (const f of fs.readdirSync(d)) if (f.endsWith('.md') && !isPrivate(f)) out.push(path.join(d, f));
     } catch {}
   }
   return out;
@@ -316,8 +323,15 @@ function applyStatus(ctx, note, status) {
   return changed;
 }
 
+// A card a sync left as typed, its title being another project's card: { board, card, note, project }. Kept on ctx too, for
+// the commands that sync on the way.
+function conflictLine(c) {
+  return `${c.board}: "${c.card}" is a card of ${c.project ? `project ${c.project}` : 'no project'}, left as typed — give it another title, or write [[${c.note}]] if you mean that card`;
+}
+
 function syncFromBoard(ctx) {
-  const res = { statusChanged: 0, notesCreated: 0, cardsAdded: 0, cardsRouted: 0, featureCards: [] };
+  const res = { statusChanged: 0, notesCreated: 0, cardsAdded: 0, cardsRouted: 0, featureCards: [], conflicts: [] };
+  ctx.boardConflicts = res.conflicts;
   const idx = scanNotes(ctx.vault);
   const list = openBoards(ctx);
   const seen = new Set();
@@ -329,6 +343,8 @@ function syncFromBoard(ctx) {
       for (const card of board.cards(lane)) {
         let name = card.link;
         let file = name ? resolveLink(idx, name) : null;
+        // a private note is the user's alone: neither read nor written nor made from a card
+        if (isPrivate(file || name || '')) continue;
         // cards in user lanes (Review, the Kanban plugin's Archive…) keep their note: never re-add them elsewhere
         if (!status) {
           if (file) seen.add(lower(nameOf(file)));
@@ -341,6 +357,7 @@ function syncFromBoard(ctx) {
         if (!name) {
           // a note made from this text before 0.10 (slashes dropped) is the same note
           file = lookup(idx, card.text);
+          if (file && isPrivate(file)) continue;
           let typed = card.text;
           if (!file) ({ title: typed, meta } = board.splitMeta(card.text));
           // an embed, or a date link in the middle, cannot be part of a title: the card stays as typed, without a note
@@ -349,7 +366,7 @@ function syncFromBoard(ctx) {
             title = titleText(typed);
           } catch {}
           try {
-            name = noteName(typed);
+            name = ordinaryName(typed);
           } catch {
             continue;
           }
@@ -366,10 +383,16 @@ function syncFromBoard(ctx) {
             continue;
           }
           if (!ITEM_KINDS.includes(kind)) continue;
+          // names are one in the vault, but a title typed on a project's own board means that project's work
+          const owner = projectOfNote(file, readNote(file).data);
+          if (!card.link && pb.project && lower(owner || '') !== lower(pb.project)) {
+            res.conflicts.push({ board: nameOf(pb.file), card: card.text, note: nameOf(file), project: owner });
+            continue;
+          }
         } else {
           let clean;
           try {
-            clean = title && isShortened(title) ? freeName(idx, title) : noteName(name);
+            clean = title && isShortened(title) ? freeName(idx, title) : ordinaryName(name);
           } catch {
             continue;
           }
@@ -520,24 +543,44 @@ function addPostmortem(ctx, { title, project }) {
 // "not found" with the notes whose name is closest to what was asked.
 function notFound(vault, name) {
   const { nearest } = require('./names');
-  return Object.assign(new Error('not-found'), { query: String(name), near: nearest(name, [...scanNotes(vault).values()].map(nameOf)) });
+  return Object.assign(new Error('not-found'), { query: String(name), near: nearest(name, [...scanNotes(vault).values()].filter((f) => !isPrivate(f)).map(nameOf)) });
+}
+
+function notPrivate(file) {
+  if (isPrivate(file)) throw Object.assign(new Error('private-note'), { file });
+  return file;
 }
 
 function requireItem(ctx, name) {
   const file = findNote(ctx.vault, name);
   if (!file) throw notFound(ctx.vault, name);
+  notPrivate(file);
   const note = readNote(file);
   if (!ITEM_KINDS.includes(kindOf(file, note.data))) throw new Error('not-an-item');
   return { file, note };
 }
 
+// What a card says besides its link: the alias, the text around it, dates and tags.
+const ownWords = (text) => text.replace(board.LINK, (l) => (l.includes('|') ? l.slice(l.indexOf('|') + 1, -2) : '')).replace(/\s+/g, ' ').trim();
+
+// Every card of the note off the boards, as one: the first, with what only the others say or have under them.
 function removeCards(list, name) {
-  let removed = null;
+  const found = [];
   for (const pb of list) {
     let r;
-    while ((r = board.removeCardByLink(pb.B, name))) removed = removed || r;
+    while ((r = board.removeCardByLink(pb.B, name))) found.push(r);
   }
-  return removed;
+  if (!found.length) return null;
+  const [first, ...rest] = found;
+  const lines = first.lines.slice();
+  const has = (block) => `\n${lines.slice(1).join('\n')}\n`.includes(`\n${block.join('\n')}\n`);
+  for (const r of rest) {
+    const words = ownWords(r.text);
+    if (words && !ownWords(first.text).includes(words) && !has([`\t- ${words}`])) lines.push(`\t- ${words}`);
+    const under = r.lines.slice(1);
+    if (under.length && !has(under)) lines.push(...under);
+  }
+  return { ...first, lines };
 }
 
 const LOG_WORDS = {
@@ -611,6 +654,7 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   syncFromBoard(ctx);
   const found = findNote(ctx.vault, name);
   if (!found) throw notFound(ctx.vault, name);
+  notPrivate(found);
   claims.check(ctx.vault, found, ctx.agent, ctx.now || new Date());
   const note = readNote(found);
   const kind = kindOf(found, note.data);
@@ -796,7 +840,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
       if (status !== 'completed' && status !== 'discarded') continue;
       for (const card of board.cards(lane)) {
         const file = card.link && idx.get(lower(card.link));
-        if (!file) continue;
+        if (!file || isPrivate(file)) continue;
         const done = parseYmd(readNote(file).data.completed_at);
         if (done && done.getTime() < cutoff) picked.push({ pb, file, name: nameOf(file) });
       }
@@ -813,14 +857,14 @@ function archiveDone(ctx, now = new Date(), days = 14) {
   saveBoards(list);
   fs.mkdirSync(path.dirname(archFile), { recursive: true });
   fs.writeFileSync(archFile, board.serializeBoard(arch));
-  for (const p of picked) moveToArchive(ctx, p.file);
+  for (const f of new Set(picked.map((p) => p.file))) moveToArchive(ctx, f);
   afterWrite(ctx);
-  return picked.map((p) => p.name);
+  return [...new Set(picked.map((p) => p.name))];
 }
 
 module.exports = {
   hasStockState,
   KINDS, ITEM_KINDS, planItem, planNote, addNote, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
-  kindOf, projectOfNote, syncFromBoard, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, STAGES, setBlocked, deleteItem, listItems, showItem,
+  kindOf, projectOfNote, syncFromBoard, conflictLine, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,
 };

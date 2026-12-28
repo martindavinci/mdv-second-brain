@@ -10,8 +10,8 @@ const { main } = require('../scripts/brain');
 const hook = require('../scripts/hook');
 const state = require('../scripts/lib/state');
 
-const A = 'aaaa1111-0000';
-const B = 'bbbb2222-0000';
+const A = 'aaaa1111-0000-4000-8000-000000000000';
+const B = 'bbbb2222-0000-4000-8000-000000000000';
 const today = ymd(new Date());
 
 function setup(opts) {

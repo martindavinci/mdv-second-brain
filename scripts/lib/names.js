@@ -42,6 +42,9 @@ const hardCutName = (title) => clean(title, '-');
 // The name 0.9 gave the same title (slashes dropped): only to find notes made before.
 const legacyNoteName = (title) => clean(title, '');
 
+// `<note>.local.md` holds the user's private prose: never in git, and nothing the plugin does by itself reads it.
+const isPrivate = (name) => /\.local(?:\.md)?$/.test(name);
+
 // The title as the user wrote it, shown in the note and on the card.
 function titleText(title) {
   const s = String(title ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -101,4 +104,4 @@ function parseYmd(s) {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
 }
 
-module.exports = { RESERVED, noteName, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd, nearest };
+module.exports = { RESERVED, noteName, isPrivate, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd, nearest };

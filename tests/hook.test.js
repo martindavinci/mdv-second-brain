@@ -26,7 +26,7 @@ function env({ alphaLang = 'en', ws = {} } = {}) {
   const now = new Date(2026, 9, 21, 10, 0);
   const at = (min) => new Date(now.getTime() + min * 60000);
   // a home of its own: the real one's plugins never reach the tests
-  const call = (event, input, min = 0, opts = {}) => run(event, { session_id: 'sess-0001-abcdef', ...input }, { now: at(min), cli: '/x/brain.js', cfgFile, home: join(t, 'home'), ...opts }).stdout;
+  const call = (event, input, min = 0, opts = {}) => run(event, { session_id: 'abcd0001-0000-4000-8000-000000000000', ...input }, { now: at(min), cli: '/x/brain.js', cfgFile, home: join(t, 'home'), ...opts }).stdout;
   return { t, cfgFile, call, at, alphaVault: join(t, 'root', 'alpha'), betaVault: join(t, 'root', 'beta'), stateDir: join(t, 'cfg', 'state') };
 }
 
@@ -43,8 +43,8 @@ test('session-start in a mapped folder injects a capped context naming no other 
   const c = ctxOf(out);
   assert.equal(JSON.parse(out).hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(c, /workspace=alpha/);
-  assert.match(c, /--session sess-0001-abcdef/);
-  assert.match(c, /session:sess-000/);
+  assert.match(c, /--session abcd0001-0000-4000-8000-000000000000/);
+  assert.match(c, /session:abcd0001/);
   assert.match(c, /AGENTS\.md/);
   assert.match(c, /create 20_Projects\/repo\.md/);
   assert.doesNotMatch(c, /beta/);
@@ -85,9 +85,9 @@ test('post-tool: outside vault → dirty + session section, inside vault → flu
   e.call('session-start', { cwd, source: 'startup' });
   e.call('prompt', { cwd, prompt: 'go' }, 1);
   assert.equal(e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, 2), '');
-  const s = state.load(e.alphaVault, 'sess-0001-abcdef');
+  const s = state.load(e.alphaVault, 'abcd0001-0000-4000-8000-000000000000');
   assert.ok(s.dirtyAt);
-  assert.match(read(s.dailyFile), /<!-- brain:session:sess-000 -->/);
+  assert.match(read(s.dailyFile), /<!-- brain:session:abcd0001 -->/);
   const stop = JSON.parse(e.call('stop', { cwd }, 3));
   assert.equal(stop.decision, 'block');
   assert.match(stop.reason, /session section/);
@@ -109,7 +109,7 @@ test('CLI write from another session does not flush this one', () => {
   assert.match(e.call('stop', { cwd }, 4), /block/);
   e.call('prompt', { cwd }, 5);
   e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, 6);
-  state.markCliWrite(e.alphaVault, 'sess-0001-abcdef', e.at(7));
+  state.markCliWrite(e.alphaVault, 'abcd0001-0000-4000-8000-000000000000', e.at(7));
   assert.equal(e.call('stop', { cwd }, 8), '');
 });
 
@@ -145,13 +145,13 @@ test('attach mid-session: next prompt injects context once, then silent; detach 
   const e = env();
   const cwd = join(e.t, 'loose');
   e.call('session-start', { cwd, source: 'startup' });
-  state.bindSession(e.stateDir, 'sess-0001-abcdef', 'alpha', { attached: true });
+  state.bindSession(e.stateDir, 'abcd0001-0000-4000-8000-000000000000', 'alpha', { attached: true });
   const c = ctxOf(e.call('prompt', { cwd, prompt: 'x' }, 1));
   assert.equal(JSON.parse(e.call('prompt', { cwd }, 1) || '{"x":1}').x, 1);
   assert.match(c, /workspace=alpha/);
   assert.equal(e.call('prompt', { cwd, prompt: 'y' }, 2), '');
   e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'f.txt') } }, 3);
-  state.detachSession(e.stateDir, 'sess-0001-abcdef');
+  state.detachSession(e.stateDir, 'abcd0001-0000-4000-8000-000000000000');
   assert.equal(e.call('prompt', { cwd }, 4), '');
   assert.equal(e.call('stop', { cwd }, 5), '');
 });
@@ -159,7 +159,7 @@ test('attach mid-session: next prompt injects context once, then silent; detach 
 test('attached session counts edits in the cwd as work of the attached workspace', () => {
   const e = env();
   const cwd = join(e.t, 'loose');
-  state.bindSession(e.stateDir, 'sess-0001-abcdef', 'alpha', { attached: true });
+  state.bindSession(e.stateDir, 'abcd0001-0000-4000-8000-000000000000', 'alpha', { attached: true });
   e.call('prompt', { cwd }, 1);
   e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'f.txt') } }, 2);
   assert.match(e.call('stop', { cwd }, 3), /block/);
@@ -198,8 +198,8 @@ test('last session checkpoint is injected without its log', () => {
   const cwd = join(e.t, 'alpha-code', 'repo');
   e.call('session-start', { cwd, source: 'startup' });
   e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, 1);
-  const s = state.load(e.alphaVault, 'sess-0001-abcdef');
-  write(s.dailyFile, markers.setSection(read(s.dailyFile), 'session:sess-000', '- Status: halfway through\n- Next: tests\n- Open: none\n\nLog:\n- secret noise'));
+  const s = state.load(e.alphaVault, 'abcd0001-0000-4000-8000-000000000000');
+  write(s.dailyFile, markers.setSection(read(s.dailyFile), 'session:abcd0001', '- Status: halfway through\n- Next: tests\n- Open: none\n\nLog:\n- secret noise'));
   const c = ctxOf(e.call('session-start', { session_id: 'next-0002-zzzzzz', cwd, source: 'startup' }, 30));
   assert.match(c, /halfway through/);
   assert.doesNotMatch(c, /secret noise/);
@@ -212,10 +212,10 @@ test('resume keeps startedAt and daily file', () => {
   const e = env();
   const cwd = join(e.t, 'alpha-code');
   e.call('session-start', { cwd, source: 'startup' });
-  const before = state.load(e.alphaVault, 'sess-0001-abcdef');
+  const before = state.load(e.alphaVault, 'abcd0001-0000-4000-8000-000000000000');
   e.call('session-start', { cwd, source: 'resume' }, 600);
   e.call('session-start', { cwd, source: 'compact' }, 700);
-  const after = state.load(e.alphaVault, 'sess-0001-abcdef');
+  const after = state.load(e.alphaVault, 'abcd0001-0000-4000-8000-000000000000');
   assert.equal(after.startedAt, before.startedAt);
   assert.equal(after.dailyFile, before.dailyFile);
 });
@@ -229,7 +229,7 @@ test('resume on a later day announces and writes today\'s daily', () => {
   assert.match(c, /daily: .*2026-10-22\.md/);
   e.call('prompt', { cwd, prompt: 'go' }, 24 * 60 + 1);
   e.call('post-tool', { cwd, tool_name: 'Edit', tool_input: { file_path: join(cwd, 'a.js') } }, 24 * 60 + 2);
-  const s = state.load(e.alphaVault, 'sess-0001-abcdef');
+  const s = state.load(e.alphaVault, 'abcd0001-0000-4000-8000-000000000000');
   assert.ok(s.dailyFile.endsWith('2026-10-22.md'));
   assert.match(read(s.dailyFile), /- continued from \[\[2026-10-21\]\]/);
   assert.match(JSON.parse(e.call('stop', { cwd }, 24 * 60 + 3)).reason, /2026-10-22\.md/);
@@ -357,7 +357,7 @@ test('resources held by other sessions: in the context at start, and once at the
   const resources = require('../scripts/lib/resources');
   const cwd = join(e.t, 'alpha-code', 'repo');
   resources.claim(e.alphaVault, ['vm'], 'session:other-ss', { now: e.at(0), note: 'deploy' });
-  resources.claim(e.alphaVault, ['mine'], 'session:sess-000', { now: e.at(0) });
+  resources.claim(e.alphaVault, ['mine'], 'session:abcd0001', { now: e.at(0) });
   const c = ctxOf(e.call('session-start', { cwd, source: 'startup' }, 1));
   assert.match(c, /held by others: vm \(session:other-ss since 10:00, until done: deploy\) — do not use these; wait, or ask/);
   assert.doesNotMatch(c, /mine/);
@@ -381,10 +381,10 @@ test('after a compaction a session gets its own checkpoint and facts, not anothe
     return { code, out: o.text(), err: o.errText() };
   };
   e.call('session-start', { cwd, source: 'startup' });
-  await brain('sess-0001-abcdef', '--status', 'parser half done', '--next', 'the CLI');
+  await brain('abcd0001-0000-4000-8000-000000000000', '--status', 'parser half done', '--next', 'the CLI');
   await brain('othr-0002-zzzzzz', '--status', 'writing invoices', '--facts', 'the other build runs on vm2');
   write(join(e.t, 'facts.md'), 'live commit: abc1234\nnever restart during the day\n');
-  assert.match((await brain('sess-0001-abcdef', '--facts-file', join(e.t, 'facts.md'))).out, /facts kept/);
+  assert.match((await brain('abcd0001-0000-4000-8000-000000000000', '--facts-file', join(e.t, 'facts.md'))).out, /facts kept/);
   const c = ctxOf(e.call('session-start', { cwd, source: 'compact' }, 5));
   assert.match(c, /your own checkpoint in this session \(2026-10-21\):\n- Status: parser half done\n- Next: the CLI/);
   assert.match(c, /facts this session kept \(checkpoint --facts\):\nlive commit: abc1234\nnever restart during the day/);
@@ -393,7 +393,7 @@ test('after a compaction a session gets its own checkpoint and facts, not anothe
   const n = ctxOf(e.call('session-start', { session_id: 'next-0003-yyyyyy', cwd, source: 'startup' }, 6));
   assert.match(n, /last session checkpoint/);
   assert.doesNotMatch(n, /abc1234/);
-  assert.match((await brain('sess-0001-abcdef', '--facts', 'x'.repeat(1501))).err, /facts too long: 1501 characters, at most 1500/);
-  assert.match((await brain('sess-0001-abcdef', '--facts', 'none')).out, /facts cleared/);
+  assert.match((await brain('abcd0001-0000-4000-8000-000000000000', '--facts', 'x'.repeat(1501))).err, /facts too long: 1501 characters, at most 1500/);
+  assert.match((await brain('abcd0001-0000-4000-8000-000000000000', '--facts', 'none')).out, /facts cleared/);
   assert.doesNotMatch(ctxOf(e.call('session-start', { cwd, source: 'compact' }, 7)), /facts this session kept/);
 });

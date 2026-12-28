@@ -1,6 +1,7 @@
 'use strict';
 // Renames a project: its hub, its folder, the notes named after it (topics, post mortems, split board), its archive,
-// and every reference to them in the vault: [[links]], plain `project:` fields, idea headings, the bootstrap record.
+// and every reference to them in the vault: [[links]], plain `project:` fields, idea headings, the lines of the questions,
+// switches and rules, the bootstrap record. The graph's settings are in the configuration: the CLI moves them.
 const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
@@ -93,9 +94,14 @@ function planRename(ctx, rawFrom, rawTo) {
   return { from, to, moves: moves.map((m) => ({ from: rel(vault, m.from), to: rel(vault, m.to) })) };
 }
 
-function rewriteLinks(text, names) {
+// `names`: note name → new name; `paths`: path in the vault → new path, of every file that moved; `exists`: whether a path
+// of the vault is still a note (then a link to it means that one, whatever its name).
+function rewriteLinks(text, names, { paths = new Map(), exists = () => false } = {}) {
   return text.replace(/\[\[([^\]|#]+)([^\]]*)\]\]/g, (all, target, rest) => {
-    const t = target.trim().replace(/\.md$/i, '');
+    const [, t, ext] = /^(.*?)(\.md)?$/i.exec(target.trim());
+    const moved = paths.get(t.toLowerCase());
+    if (moved) return `[[${moved}${ext || ''}${rest}]]`;
+    if (t.includes('/') && exists(t)) return all;
     const name = names.get(t.toLowerCase()) || names.get(t.split('/').pop().toLowerCase());
     return name ? `[[${name}${rest}]]` : all;
   });
@@ -135,21 +141,27 @@ function applyRename(ctx, plan) {
     const after = path.basename(m.to, '.md');
     if (m.to.endsWith('.md') && before !== after) names.set(before.toLowerCase(), after);
   }
+  const noExt = (f) => f.replace(/\.md$/, '');
+  const paths = new Map(plan.moves.map((m) => [noExt(m.from).toLowerCase(), noExt(m.to)]));
+  const exists = (t) => fs.existsSync(path.join(vault, `${t}.md`));
+  const links = (text) => rewriteLinks(text, names, { paths, exists });
   for (const base of BASES(vault)) removeEmpty(path.join(base, from));
   const titles = new Map(plan.moves.filter((m) => m.to.endsWith('.md')).map((m) => [path.join(vault, m.to), [path.basename(m.from, '.md'), path.basename(m.to, '.md')]]));
   let linksRewritten = 0;
   for (const file of walk(vault)) {
     if (!file.endsWith('.md')) continue;
     const text = fs.readFileSync(file, 'utf8');
-    let next = rewriteLinks(text, names);
-    const project = frontmatter.parse(next).data.project;
+    let next = links(text);
+    const { project, type } = frontmatter.parse(next).data;
     if (typeof project === 'string' && !project.trim().startsWith('[[') && project.toLowerCase() === from.toLowerCase()) next = frontmatter.setKeys(next, { project: to });
+    if (type === 'questions') next = require('./questions').renameProject(next, from, to);
+    if (type === 'switches' || type === 'rules') next = require('./registers').renameProject(type, next, from, to);
     const title = titles.get(file);
     if (title && title[0] !== title[1]) next = next.replace(new RegExp(`^# ${esc(title[0])}$`, 'm'), () => `# ${title[1]}`);
     if (/(^|\s)Ideas\.md$/.test(path.basename(file))) next = next.replace(new RegExp(`^## ${esc(from)}$`, 'gmi'), () => `## ${to}`);
     if (next !== text) {
       fs.writeFileSync(file, next);
-      if (rewriteLinks(text, names) !== text) linksRewritten++;
+      if (links(text) !== text) linksRewritten++;
     }
   }
   require('./publicboard').renameScope(vault, from, to);

@@ -119,6 +119,14 @@ function parse(file) {
   return fs.readFileSync(file, 'utf8').split('\n').map(parseLine).filter(Boolean);
 }
 
+// The text of a questions note with the ones of a project under its new name.
+function renameProject(text, from, to) {
+  return text.split('\n').map((l) => {
+    const q = parseLine(l);
+    return q && q.project && q.project.toLowerCase() === from.toLowerCase() ? lineOf({ ...q, project: to }) + (l.endsWith('\r') ? '\r' : '') : l;
+  }).join('\n');
+}
+
 // The questions of a group with their number: the position in the note, closed ones counted, so it never changes ("2.5"
 // is the fifth of the group's second note, if there are two).
 function numbered(files) {
@@ -270,17 +278,30 @@ function readFilled(text, isQuestion = () => false) {
   return items.map((i) => ({ text: i.text, section: i.section, answer: oneLine(i.answer.join(' ')) }));
 }
 
+// The question an item of a filled export is about: { hit }, or { projects } when it could be of more than one. The heading
+// it is under says the project; only without one the project knows (none, or a project renamed since) the text alone does.
+function pick(hits, section, known) {
+  const of = (q) => (q.project || '').toLowerCase();
+  const own = section !== null && (section === '' || known.has(section));
+  const found = own ? hits.filter((h) => of(h.q) === section) : hits;
+  if (new Set(found.map((h) => of(h.q))).size > 1) return { projects: [...new Set(found.map((h) => h.q.project))] };
+  return { hit: found.find((h) => h.q.open) || found[0] };
+}
+
 // Answers from a filled export back into the questions note: non-empty ones close their question (answered).
 function importAnswers(ctx, { to, text, dryRun = false }) {
   const files = filesFor(ctx, to);
   if (!files.length) throw Object.assign(new Error('no-questions'), { to });
-  const res = { answered: [], open: [], unmatched: [], already: [] };
+  const res = { answered: [], open: [], unmatched: [], already: [], unclear: [] };
   const run = () => {
     const known = files.flatMap(parse);
     const general = new Set(Object.values(WORDS).map((w) => w.general.toLowerCase()));
+    const projects = new Set(known.filter((q) => q.project).map((q) => q.project.toLowerCase()));
     for (const it of readFilled(text, (t) => known.some((q) => isSent(q, norm(t))))) {
       const want = norm(it.text);
-      const section = it.section && !general.has(it.section.toLowerCase()) ? it.section.toLowerCase() : null;
+      // '': the questions of no project; a project may have that name itself
+      const heading = it.section && it.section.toLowerCase();
+      const section = heading && general.has(heading) && !projects.has(heading) ? '' : heading;
       const hits = [];
       for (const file of files) {
         fs.readFileSync(file, 'utf8').split('\n').forEach((l, i) => {
@@ -288,10 +309,9 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
           if (p && isSent(p, want)) hits.push({ file, i, q: p });
         });
       }
-      // an open one under the same project heading first
-      const rank = (h) => (h.q.open ? 2 : 0) + ((h.q.project ? h.q.project.toLowerCase() : null) === section ? 1 : 0);
-      const hit = hits.sort((a, b) => rank(b) - rank(a))[0];
-      if (!hit) res.unmatched.push(it.text);
+      const { hit, projects: several } = pick(hits, section, projects);
+      if (several) res.unclear.push({ text: it.text, projects: several });
+      else if (!hit) res.unmatched.push(it.text);
       else if (!hit.q.open) res.already.push(hit.q.text);
       else if (!it.answer) res.open.push(hit.q.text);
       else {
@@ -304,4 +324,4 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
   return dryRun ? run() : lock.withLock(ctx.vault, run);
 }
 
-module.exports = { add, list, done, exportText, exportFile, importAnswers, STATUSES };
+module.exports = { renameProject, add, list, done, exportText, exportFile, importAnswers, STATUSES };

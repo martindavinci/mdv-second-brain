@@ -192,10 +192,17 @@ function archiveIdeas(ctx, now = new Date(), days = 14) {
   // the archive is written first: if that fails, nothing has left the inbox yet (and a retry never duplicates)
   const arch = readLines(archFile, `${T(ctx).title} Archive`);
   const have = arch.join('\n');
+  // a line without 🆔 is one idea with its heading: the same words under two projects are two
+  const keyOf = (e) => `${e.heading || T(ctx).general}\n${e.raw}`;
+  const there = new Map();
+  for (const e of scan(arch)) there.set(keyOf(e), (there.get(keyOf(e)) || 0) + 1);
   for (const { take } of pending) {
     for (const e of take) {
       const id = parseLine(e.raw).id;
-      if (!(id && have.includes(`🆔 ${id}`)) && !arch.includes(e.raw)) insertUnder(arch, e.heading || T(ctx).general, [e.raw]);
+      if (id && have.includes(`🆔 ${id}`)) continue;
+      const n = there.get(keyOf(e)) || 0;
+      if (n) there.set(keyOf(e), n - 1);
+      else insertUnder(arch, e.heading || T(ctx).general, [e.raw]);
     }
   }
   writeLines(archFile, arch);

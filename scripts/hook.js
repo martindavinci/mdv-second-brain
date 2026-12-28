@@ -28,7 +28,7 @@ function sessionContext(env, ws, sid, cwd) {
   const lang = vault.languageFor(cfg, ws);
   const v = vaultPathFor(cfg, ws);
   let dailyFile = daily.dailyPath(v, now);
-  const o = { ws, vault: v, lang, cli: env.cli, cliConfig: env.cliConfig, sid, marker: `session:${daily.sid8(sid)}`, needsInit: !lang, now };
+  const o = { ws, vault: v, lang, cli: env.cli, cliConfig: env.cliConfig, sid, marker: daily.markerOf(sid), needsInit: !lang, now };
   const r = resolveWorkspace(cfg, cwd);
   const raw = r.status === 'mapped' && r.name === ws ? projectFor(cfg, ws, cwd) : null;
   o.project = raw ? projectName(raw) : null;
@@ -126,7 +126,7 @@ function boardReminder(cfg, ws, ctx) {
 // The resources held by other holders: one line (or null) and a signature to notice a change.
 function othersHeld(vault, sid, now) {
   const resources = require('./lib/resources');
-  const holder = `session:${require('./lib/daily').sid8(sid)}`;
+  const holder = require('./lib/daily').markerOf(sid);
   const others = resources.others(vault, holder, now);
   return { line: resources.othersLine(vault, holder, now), sig: others.map((c) => [c.name, c.holder, c.since].join('|')).join(';') };
 }

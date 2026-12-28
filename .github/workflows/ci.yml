@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # by hand (Actions tab, Run workflow): macOS too
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,9 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS only by hand: its runners are scarce, and a push whose job finds none is cancelled
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         node: [18, 24]
-        # macOS runners are scarce: one job there, the paths are what it checks; Node 18 runs on the other two
+        # one job there, the paths are what it checks; Node 18 runs on the other two
         exclude:
           - os: macos-latest
             node: 18

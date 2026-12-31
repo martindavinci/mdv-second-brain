@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.0 — 2026-12-31
+
+From a week of use with several sessions at once.
+
+- **Sessions with nobody in front of them get no context**: `codex exec` and `claude -p` started in a folder of a workspace received titles and states of the cards, also when they only had to draw an icon. They now get nothing and leave no state. If a script of yours counts on the brain, start it with `MDV_SECOND_BRAIN=on`; `MDV_SECOND_BRAIN=off` silences the hooks in any session. The CLI works as before.
+- **A newer version is announced**: at most once a day a session start says which version is installed and which is out, with the commands to update; after an update, the first session gets three lines of what is new. The plugin's public repo is asked for its tags in the background, once a day at most; `"updateCheck": false` turns it off.
+- **`task done --left "<what>"`** (issues too, repeatable): what is still to prove stays in the card as open boxes under "Proofs left", and in `attention` and `resume` until it is ticked; the card is not archived before. `done` also says which other boxes of the card are open. `note tick` takes the box that says exactly the text given before the ones that contain it.
+- **`brain commit`** says the sha, how many files went in and how many stayed out; with `--json`: `sha` and `files`.
+- **`brain sessions`** lists only the sessions that did something and counts the others (`--all` shows them). The state file of a session that did nothing goes after a day instead of thirty.
+- **`distil --reports`** looks for a lesson only in its own destination and shows the sentence it found, as "similar"; it said "already there" for the title of a card in a generated list, or a line about something else. With `--json`, `there` is now `similar: { at, text }`. `distil "<lesson>"` leaves the generated lists out too.
+- **`report add`** says at once when a destination is not known, and which are; `->` works like `→` in front of a note, a link, a file that is there or a destination of yours.
+- **The secret scan** no longer stops a commit at a line of code that only reads a password (`password = load(x)`). A line where a value may be written still does, and notes, `.env`, YAML and shell files are read as before.
+
 ## 0.17.1 — 2026-12-28
 
 - **The vault's lock**: when a command had been at work for over ten minutes and the system was too slow to say when it started (over 5 seconds, on a busy Windows machine), another command took its lock and both could write. The lock now stays, and the other command says the vault is locked. Since 0.16.1.

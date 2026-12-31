@@ -23,6 +23,7 @@ const TEMPLATE = { template: '<name> start from this note of the vault template 
 const TEXT = { text: '<markdown>', 'text-file': '<path> the text from a file (long or multi-line text)' };
 const TOUCHES = { touches: '<node> of the project graph this work changes (repeatable): what changed in it goes in the Log when the card is done' };
 const COMMIT = { commit: '<sha> a commit of this work (repeatable): frontmatter commits + a Log line' };
+const LEFT = { left: '<what> still to prove (repeatable): an open box in the card, listed by attention and resume until it is ticked (brain note tick)' };
 const LIST = { status: '<status> only this status', project: '<project> only this project', blocked: 'only blocked items' };
 const SHOW = { section: '<heading> only this section', 'max-chars': '<n> cut the text at n characters' };
 
@@ -32,7 +33,7 @@ const item = (kind) => ({
   [`${kind} list`]: { usage: `brain ${kind} list`, flags: LIST },
   [`${kind} show`]: { usage: `brain ${kind} show "<name>"`, flags: SHOW },
   [`${kind} move`]: { usage: `brain ${kind} move "<name>" <todo|in-progress|completed|discarded> (any card of a board; a note that is not a ${kind} moves its card only; what its state says: brain note status "<name>" "<text>")`, flags: COMMIT },
-  [`${kind} done`]: { usage: `brain ${kind} done "<name>"`, flags: COMMIT },
+  [`${kind} done`]: { usage: `brain ${kind} done "<name>"`, flags: { ...COMMIT, ...LEFT } },
   [`${kind} discard`]: { usage: `brain ${kind} discard "<name>"`, flags: { ...COMMIT, reason: '<text> why (a Log line)' } },
   [`${kind} stage`]: { usage: `brain ${kind} stage "<name>" <written|built|tested|live> (how far the work is proven)`, flags: { proof: '<text> what shows it: a test run, a screenshot, who tried it (needed for tested and live)', component: '<name> of a card with several destinations', env: '<name> the environment (may be left out when the component has one)', revision: '<name> what the proof is of: a build, a commit' } },
   [`${kind} destinations`]: { usage: `brain ${kind} destinations "<name>" [<component>@<environment> …] (alone: how far each is proven; with two or more: where the work of this card goes)`, flags: {} },
@@ -136,7 +137,7 @@ const FLAGS = {
   'graph diff': { usage: 'brain graph diff [<commit>] (against the build before, or the one made at that commit)', flags: { project: ADD.project } },
   'graph near': { usage: 'brain graph near "<node>" (its neighbourhood, as Mermaid)', flags: { depth: '<n> how far (default 1, at most 5)', project: ADD.project } },
   'graph page': { usage: 'brain graph page (one HTML file to search it)', flags: { out: '<file or folder> (default .brain/graph-<project>.html in the vault)', project: ADD.project } },
-  sessions: { usage: 'brain sessions (who works on what: cards taken or written, since when, last sign of life)', flags: { all: 'also the sessions silent for over a day' } },
+  sessions: { usage: 'brain sessions (who works on what: cards taken or written, since when, last sign of life)', flags: { all: 'also the sessions silent for over a day and the ones that wrote nothing' } },
   launcher: { usage: 'brain launcher [<folder of your PATH>] (a short `brain` command that survives updates; only when the user asks)', flags: { remove: 'take it away' } },
   'question add': { usage: 'brain question add "<question>" --to <group> (for another team or person, not for the user)', flags: { to: '<group> who answers it', topic: '<text> groups it in the export', urgent: 'first in the export', about: '<node id>.<value> of the project graph: kept with its value now, and compared later', project: ADD.project } },
   'question list': { usage: 'brain question list', flags: { to: '<group> only this group', all: 'closed questions too, with their status', match: '<text> only the ones with it', older: '<days> only the ones open for that long' } },

@@ -191,6 +191,9 @@ function tickLines(lines, query, { section } = {}) {
   }
   const hits = open.filter((o) => norm(o.text).includes(norm(query)));
   if (!hits.length) throw fail('no-match', { open: open.map((o) => o.text), query });
+  // the box that says just that, before the ones that contain it
+  const exact = hits.filter((o) => norm(o.text) === norm(query));
+  if (exact.length === 1) hits.splice(0, hits.length, exact[0]);
   if (hits.length > 1) throw fail('ambiguous', { matches: hits.map((o) => o.text), open: open.map((o) => o.text), query });
   const i = hits[0].i;
   lines[i] = lines[i].replace('[ ]', '[x]');

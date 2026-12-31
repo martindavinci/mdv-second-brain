@@ -62,7 +62,7 @@ test('distil --reports groups the open lines by destination, names those already
   await m.b('report', 'add', 'Three', '--text', 'nothing to keep');
   const r = await m.a('distil', '--reports');
   assert.equal(r.code, 0, r.err);
-  assert.match(r.text, /^MEMORY\.md: 2\n- The importer needs the header row \(One\) — already there: MEMORY\.md:3\n- Build twice before shipping \(Two\)$/m);
+  assert.match(r.text, /^MEMORY\.md: 2\n- The importer needs the header row \(One\) — similar in MEMORY\.md:3: "- The importer needs the header row in every file"\n- Build twice before shipping \(Two\)$/m);
   assert.match(r.text, /^\[\[w\]\]: 1\n- Cache lives in the temp folder \(One\)$/m);
   assert.match(r.text, /^no destination: 1\n- No place yet \(Two\)$/m);
   assert.match(r.text, /^nothing left to distil, can be closed: Three — brain report mark/m);

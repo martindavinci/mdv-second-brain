@@ -326,10 +326,34 @@ function activeWorkspace(cfg, sid, cwd, { atStart = false, now = new Date(), sta
   return idx && !idx.inactive ? pick(idx.origin) : null;
 }
 
+// Whether a session did something here: wrote with the CLI or a tool, kept facts, or changed files of the work. One that
+// only opened (or only read) leaves its state file and nothing else.
+function worked(vault, sid) {
+  const own = (ext) => fs.existsSync(path.join(stateDirOf(vault), `${safeSid(sid)}${ext}`));
+  if (['.cli', '.facts.md', '.files.json', '.files.log', '.files.log.taken'].some(own)) return true;
+  const s = load(vault, sid);
+  return !!s && !!(s.dirtyAt || s.flushedAt);
+}
+
+const IDLE_MS = 24 * 3600000;
+// The state of sessions that did nothing, a day after their last sign of life. A chat that comes back gets a new one at
+// its next prompt; the index outside the vault stays, it is what says which workspace the chat is in.
+function pruneIdle(vault, now) {
+  let removed = 0;
+  for (const [sid, seen] of lastSeen(vault)) {
+    if (ms(now) - seen < IDLE_MS || worked(vault, sid)) continue;
+    try {
+      fs.rmSync(stateFile(vault, sid), { force: true });
+      removed++;
+    } catch {}
+  }
+  return removed;
+}
+
 // Session files untouched for `days` (finished sessions) are removed: they are plugin state, not notes.
 function prune(vault, stateDir, now = new Date(), days = 30) {
   const cutoff = ms(now) - days * 86400000;
-  let removed = 0;
+  let removed = pruneIdle(vault, now);
   for (const dir of [stateDirOf(vault), path.join(stateDir, 'sessions'), path.join(stateDir, 'pending')]) {
     let files = [];
     try {
@@ -353,7 +377,7 @@ function prune(vault, stateDir, now = new Date(), days = 30) {
 module.exports = {
   LIVE_MS, safeSid, relKey, lastSeen, sessionCardTimes,
   sessionFiles, sessionCards, recordFiles, noteFile, fileOwners, keepFiles,
-  prune, othersActive, readFacts, writeFacts, FACTS_MAX,
+  worked, prune, othersActive, readFacts, writeFacts, FACTS_MAX,
   PENDING_TTL_MS, stateDirOf, markCliWrite, cliLastWrite, load, save, fresh, update, markDirty, markFlushed, shouldBlock,
   readIndex, writeIndex, bindSession, detachSession, addWorkspace, writePending, consumePending, activeWorkspace,
 };

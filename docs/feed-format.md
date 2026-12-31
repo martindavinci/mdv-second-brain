@@ -94,6 +94,7 @@ Kinds in version 1:
 | `questions-to-send` | action | open questions for another group (`brain question add --to`), to export and send; one item per group |
 | `stale-hub` | info | the project's note no longer matches its repo (new tags or many commits since it was written) |
 | `playbook-suggestion` | info | the repo looks like a family a playbook describes, but its note does not follow it |
+| `left-to-prove` | info | a card closed with things still to prove (`brain task done --left`), until they are ticked; one item per card |
 | `stalled` | info | a task or issue in progress untouched for over 14 days |
 | `switches` | info | things ready but still off, or values that are only placeholders, for over 14 days (`brain switch`); one item |
 | `rules-due` | info | rules of the workspace nobody checked for over 90 days (`brain rule`); one item |

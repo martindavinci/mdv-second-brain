@@ -151,8 +151,12 @@ function routingWarning(env, ws) {
 }
 
 // What a move did: the lane, a card moved alone, the checkbox ticked (or why none was) in the linked note section.
+const someOf = (all, n = 3) => `${all.slice(0, n).join('; ')}${all.length > n ? `; +${all.length - n} more` : ''}`;
+
 function moveReport(r, status) {
   const lines = [`${r.already ? `${r.name}: already ${status}${r.since ? ` (${r.since})` : ''}` : `${r.name} → ${status}`}${r.unproven ? ` (stage ${r.unproven}: nothing says it was tried; brain task stage "${r.name}" tested --proof "<proof>")` : ''}${r.notLive ? ` (not live: ${r.notLive.map((d) => `${tasks.destinationName(d)} (${d.stage || 'no proof'})`).join(', ')})` : ''}${r.cardOnly ? ` (card only: ${r.cardOnly} note)` : ''}`];
+  if (r.left) lines.push(`left to prove: ${r.left.length} (${someOf(r.left)}) — in attention until ticked: brain note tick "${r.name}" "<text>"`);
+  if (r.open) lines.push(`${r.open.length} ${r.open.length === 1 ? 'box' : 'boxes'} still open in it: ${someOf(r.open)}`);
   if (r.ticked) lines.push(`ticked in ${r.ticked.note}#${r.ticked.heading}: ${r.ticked.line}`);
   if (r.todoOpen) {
     const t = r.todoOpen;
@@ -235,7 +239,9 @@ function cmdItems(env, kind, sub, args) {
       const status = sub === 'move' ? requireArg(args[1], 'status') : sub === 'done' ? 'completed' : 'discarded';
       if ([].concat(flags.commit === undefined ? [] : flags.commit).some((c) => typeof c !== 'string' || !c)) throw new CliError(2, '--commit needs a sha');
       if (flags.reason === true) throw new CliError(2, '--reason needs a text');
-      const r = tasks.moveItem(ctx, itemName(), status, { commits: list(flags.commit), reason: str(flags.reason) });
+      const left = [].concat(flags.left === undefined ? [] : flags.left);
+      if (left.some((l) => typeof l !== 'string' || !l.trim())) throw new CliError(2, '--left needs a text: what is still to prove');
+      const r = tasks.moveItem(ctx, itemName(), status, { commits: list(flags.commit), reason: str(flags.reason), left });
       const graphLog = status === 'completed' && !r.already ? touchedLog(env, ctx, r.file) : null;
       const held = status === 'in-progress' ? null : require('./lib/taken').drop(ctx.vault, r.file, env.now || new Date());
       const other = held && held.live && held.session !== ctx.sid ? require('./lib/daily').shortId(held.session) : null;
@@ -901,9 +907,14 @@ function cmdCheck(env, args) {
 function cmdSessions(env) {
   const { ctx } = workspaceCtx(env);
   const now = env.now || new Date();
-  const r = require('./lib/taken').sessions(ctx, { now, all: !!env.flags.all });
+  const all = require('./lib/taken').sessions(ctx, { now, all: !!env.flags.all });
+  const me = (s) => ctx.sid && state.safeSid(ctx.sid) === s.key;
+  const r = env.flags.all ? all : all.filter((s) => s.worked || me(s));
+  const idle = all.length - r.length;
   const card = (c) => `  - ${c.name}${c.project ? ` (${c.project})` : ''} — ${c.taken ? `taken since ${hhmmOf(c.taken, now)}` : `last written ${hhmmOf(c.written, now)}`}`;
-  return out(env, r, r.flatMap((s) => [`session ${s.session}${ctx.sid && state.safeSid(ctx.sid) === s.key ? ' (this one)' : ''} — last sign of life ${hhmmOf(s.seen, now)}`, ...s.cards.map(card)]).join('\n') || 'no sessions in the last day');
+  const lines = r.flatMap((s) => [`session ${s.session}${me(s) ? ' (this one)' : ''} — last sign of life ${hhmmOf(s.seen, now)}`, ...s.cards.map(card)]);
+  if (idle) lines.push(`${plural(idle, 'session')} that wrote nothing (--all)`);
+  return out(env, r, lines.join('\n') || 'no sessions in the last day');
 }
 
 // The text of a note: --text or --text-file.
@@ -919,8 +930,10 @@ function cmdReport(env, sub, args) {
   noSwallowedFlag(flags);
   switch (sub) {
     case 'add': {
-      const r = papers.add(ctx, 'report', { title: requireArg(args.join(' '), 'title'), text: textFlags(env), lines: list(flags.distil), project: cwdProject(env, ws), template: str(flags.template) });
-      return out(env, r, `report added: ${r.name} → ${rel(ctx, r.file)}`);
+      const targets = config.distilTargetsFor(env.cfg, ws).map((t) => t.name);
+      const r = papers.add(ctx, 'report', { title: requireArg(args.join(' '), 'title'), text: textFlags(env), lines: list(flags.distil), project: cwdProject(env, ws), template: str(flags.template), targets, cwd: env.cwd });
+      const lost = (r.unknown || []).map((d) => `no destination "${d}": the line is kept as it is; known: ${targets.join(', ') || 'none of yours yet'}, or a note or a file that is there (a new one: brain distil --target <name> --path <where> --when "<which lessons>")`);
+      return out(env, r, [`report added: ${r.name} → ${rel(ctx, r.file)}`, ...lost].join('\n'));
     }
     case 'list': {
       const all = papers.list(ctx, 'report', { project: str(flags.project), pending: !!flags.undistilled });
@@ -1651,7 +1664,7 @@ function cmdCommit(env, args) {
   vault.applyGitConfig(env.cfg, name, repo.repo);
   const r = git.commitPath(repo.repo, repo.pathspec, msg.startsWith('brain:') ? msg : `brain: ${msg}`, { identity: commitIdentity(env.cfg, name, repo.repo), only: scope.only });
   state.keepFiles(ctx.vault, new Set(scope.left.map((l) => l.file.normalize('NFC'))));
-  const lines = [r.committed ? 'committed' : r.reason === 'no-changes' ? 'nothing to commit' : 'git unavailable'];
+  const lines = [r.committed ? `committed ${r.sha.slice(0, 10)}: ${plural(r.files, 'file')}${scope.left.length ? `, ${scope.left.length} left out` : ''}` : r.reason === 'no-changes' ? 'nothing to commit' : 'git unavailable'];
   if (unsure.length) lines.push(...unsure.slice(0, 10).map((h) => `may hold a secret: ${h.file}:${h.line}`), 'look at them: a secret goes to secrets.local.md (brain secret set), and the user must know it is in the history of the vault');
   lines.push(...leftOutReport(scope.left));
   return out(env, { ...r, ...(scope.left.length ? { leftOut: scope.left } : {}), ...(unsure.length ? { doubts: unsure } : {}) }, lines.join('\n'));
@@ -1728,7 +1741,9 @@ function cmdAttention(env, sub, args) {
   if (!env.flags.quiet || sub !== undefined) return attentionCommand(env, sub, args);
   // the detached run after a turn has no stderr: its error goes to the log, once while it repeats
   try {
-    return attentionCommand(env, sub, args);
+    const r = attentionCommand(env, sub, args);
+    if (env.flags.refresh && env.cfg.updateCheck !== false) require('./lib/updates').check({ stateDir: stateDirOf(env), now: env.now || new Date(), run: env.run || require('./lib/attention').defaultRun });
+    return r;
   } catch (e) {
     const err = e instanceof CliError ? e : ERRORS[e.message] ? ERRORS[e.message](e, env.now) : e;
     require('./lib/errorlog').once(path.join(path.dirname(env.cfgFile), 'error.log'), `attention --refresh: ${(err && err.message) || err}`);
@@ -1969,8 +1984,8 @@ function cmdDistil(env, args) {
   noSwallowedFlag(env.flags);
   if (env.flags.reports) {
     if (file || args.length) throw new CliError(2, 'brain distil --reports takes no lesson');
-    const r = require('./lib/papers').toDistil(ctx, { project: str(env.flags.project), targets: config.distilTargetsFor(env.cfg, ws).map((t) => t.name) });
-    const lines = r.groups.flatMap((g) => [`${g.dest || 'no destination'}: ${g.lines.length}`, ...g.lines.map((l) => `- ${l.lesson} (${l.report})${l.there ? ` — already there: ${l.there}` : ''}`)]);
+    const r = require('./lib/papers').toDistil(ctx, { project: str(env.flags.project), targets: config.distilTargetsFor(env.cfg, ws), cwd: env.cwd });
+    const lines = r.groups.flatMap((g) => [`${g.dest || 'no destination'}: ${g.lines.length}`, ...g.lines.map((l) => `- ${l.lesson} (${l.report})${l.similar ? ` — similar in ${l.similar.at}: "${l.similar.text}"` : ''}`)]);
     if (r.groups.length) lines.push('write each where it belongs, then tick it: brain report mark "<report>" "<line>"');
     if (r.closable.length) lines.push(`nothing left to distil, can be closed: ${r.closable.join(', ')} — brain report mark "<report>"`);
     return out(env, r, lines.join('\n') || 'no reports to distil');
@@ -2161,7 +2176,8 @@ const ERRORS = {
   'no-section': (e) => new CliError(2, `no section "${e.section}"`),
   'bad-sha': (e) => new CliError(2, `bad commit "${e.sha}": 7 to 40 hex characters`),
   'ambiguous-note': (e) => new CliError(2, `several notes have that name: ${e.files.join(', ')} — give the vault-relative path`),
-  'card-only-flags': () => new CliError(2, '--commit and --reason are for tasks and issues; this card belongs to another kind of note'),
+  'left-unreadable': () => new CliError(2, 'nothing written: a code block in the card is not closed, and what is left to prove would be lost inside it; close it, then run it again'),
+  'card-only-flags': () => new CliError(2, '--commit, --reason and --left are for tasks and issues; this card belongs to another kind of note'),
   'list-name-taken': (e) => new CliError(2, `${e.file} is a note of its own, not this list: nothing written — rename it, or make a note in 10_Notes with type: ${e.kind} in its frontmatter and any name`),
   'questions-file-taken': (e) => new CliError(2, `${e.file} exists and is not a questions note: rename it, or add type: questions and to: <group> to its frontmatter`),
   'todo-not-found': (e) => new CliError(2, `--todo: no note named "${e.note}"`),

@@ -65,7 +65,7 @@ test('tick with no match or several lists the open checkboxes and writes nothing
   const { ctx, file } = setup();
   assert.throws(() => notes.tick(ctx, 'Exporter spec', 'nothing like it'), (e) => e.message === 'no-match' && e.open.includes('PDF fonts') && e.open.includes('CSV header row'));
   write(file, SPEC.replace('- [ ] PDF fonts', '- [ ] PDF fonts\n- [ ] PDF fonts bold'));
-  assert.throws(() => notes.tick(ctx, 'Exporter spec', 'pdf fonts'), (e) => e.message === 'ambiguous' && e.matches.length === 2);
+  assert.throws(() => notes.tick(ctx, 'Exporter spec', 'pdf font'), (e) => e.message === 'ambiguous' && e.matches.length === 2);
   assert.doesNotMatch(read(file), /\[x\] PDF/);
 });
 

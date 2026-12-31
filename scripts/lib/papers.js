@@ -23,7 +23,7 @@ const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const nowOf = (ctx) => ctx.now || new Date();
 const fail = (code, extra) => Object.assign(new Error(code), extra);
 
-function add(ctx, type, { title, text = '', lines = [], to, project, template }) {
+function add(ctx, type, { title, text = '', lines = [], to, project, template, targets, cwd }) {
   const plan = tasks.planNote(ctx, DIRS[type], { title, project });
   const day = ymd(nowOf(ctx));
   const model = template ? templates.own(ctx, template, { title: plan.title }) : { data: {}, body: `# ${plan.title}\n` };
@@ -36,9 +36,11 @@ function add(ctx, type, { title, text = '', lines = [], to, project, template })
   if (text.trim()) parts.push(text.replace(/\r\n/g, '\n').trim());
   const todo = lines.map(oneLine).filter(Boolean);
   if (todo.length) parts.push(`## ${wordsOf(ctx).distil}`, todo.map((l) => `- [ ] ${l}`).join('\n'));
+  const isPlace = places(ctx, targets, cwd);
+  const unknown = [...new Set(todo.map((l) => splitDest(l, isPlace).unknown).filter(Boolean))];
   fs.mkdirSync(path.dirname(plan.file), { recursive: true });
   fs.writeFileSync(plan.file, frontmatter.stringify(data, `${parts.join('\n\n')}\n`), { flag: 'wx' });
-  return { ...plan, to: to || null };
+  return { ...plan, to: to || null, ...(unknown.length ? { unknown } : {}) };
 }
 
 function files(vault, type) {
@@ -55,8 +57,25 @@ function files(vault, type) {
   });
 }
 
-// The open boxes of the section to distil, outside code blocks: { at, text, lesson, dest }. "<lesson> → <destination>":
-// what follows the last arrow is a destination when it is a link, a file, or a place `isPlace` knows.
+const ARROW = / (?:→|->) /g;
+const LINK = /^\[\[.+\]\]$/;
+// the note a link names, given by name or by path
+const linkedPath = (link) => (unwrapLink(link.replace(/\[\[\s*\]\]/, '')) || '').replace(/\.md$/, '');
+const linkedName = (link) => path.posix.basename(linkedPath(link));
+// "<lesson> → <destination>": what follows the last arrow is a destination when it is a link, a file, or a place
+// `isPlace` knows. "->" is an arrow too, but common in a sentence: after it a file must be there. `unknown`: a short name
+// after an arrow that is none of them, or a link or a file that is nowhere.
+function splitDest(text, isPlace) {
+  const last = [...text.matchAll(ARROW)].pop();
+  const tail = last ? text.slice(last.index + last[0].length).trim() : '';
+  const link = LINK.test(tail);
+  const known = !!tail && isPlace(link ? linkedName(tail) : tail);
+  const dest = tail && (link || known || (last[0] === ' → ' && /^\S*[./\\]\S*$/.test(tail))) ? tail : null;
+  const lost = tail && !known && (!!dest || tail.length <= 40);
+  return { lesson: (dest ? text.slice(0, last.index) : text).trim(), dest, ...(lost ? { unknown: tail } : {}) };
+}
+
+// The open boxes of the section to distil, outside code blocks: { at, text, lesson, dest }.
 function openLines(text, isPlace = () => false) {
   const out = [];
   const lines = text.split('\n');
@@ -69,25 +88,26 @@ function openLines(text, isPlace = () => false) {
     if (h) on = DISTIL.has(h[1].toLowerCase());
     const m = on && OPEN.exec(l);
     if (!m) return;
-    const k = m[1].lastIndexOf(' → ');
-    const tail = k < 0 ? '' : m[1].slice(k + 3).trim();
-    const dest = tail && (/^\[\[.+\]\]$|^\S*[./\\]\S*$/.test(tail) || isPlace(tail)) ? tail : null;
-    out.push({ at, text: m[1].trim(), lesson: (dest ? m[1].slice(0, k) : m[1]).trim(), dest });
+    const { lesson, dest } = splitDest(m[1], isPlace);
+    out.push({ at, text: m[1].trim(), lesson, dest });
   });
   return out;
 }
 
-// The notes of the vault and the destinations of the user, by name; read once, and only if a line needs it.
-function places(ctx, names = []) {
+// A file or folder of the vault, or of the folder `cwd`; a note's path may leave out its ".md".
+const fileAt = (ctx, cwd, name) => (name ? [ctx.vault, ...(cwd ? [cwd] : [])].flatMap((d) => [path.resolve(d, `${name}.md`), path.resolve(d, name)]).find((f) => fs.existsSync(f)) : undefined);
+
+// The notes of the vault and the destinations of the user, by name, and the files; read once, and only if a line needs it.
+function places(ctx, names = [], cwd) {
   const own = new Set(names.map((n) => n.toLowerCase()));
   let idx = null;
-  return (name) => own.has(name.toLowerCase()) || (idx = idx || tasks.scanNotes(ctx.vault)).has(name.normalize('NFC').toLowerCase());
+  return (name) => !!name && (own.has(name.toLowerCase()) || (/[./\\]/.test(name) && !!fileAt(ctx, cwd, name)) || (idx = idx || tasks.scanNotes(ctx.vault)).has(name.normalize('NFC').toLowerCase()));
 }
 
 // Newest first. A report: { distilled, open }; a hand-off: { status, to }.
-function list(ctx, type, { project, pending = false, targets } = {}) {
+function list(ctx, type, { project, pending = false, targets, cwd } = {}) {
   const want = project ? projectName(project).toLowerCase() : null;
-  const isPlace = places(ctx, targets);
+  const isPlace = places(ctx, targets, cwd);
   return files(ctx.vault, type)
     .flatMap((file) => {
       let text;
@@ -222,19 +242,40 @@ function waitingLine(ctx, sid, project) {
   return `hand-offs waiting: ${some.join(', ')}${all.length > 3 ? `, +${all.length - 3} more (hand-off list)` : ''} — \`show "<name>"\`, \`hand-off accept "<name>"\` to start, \`hand-off done "<name>" --answer "…"\` to close`;
 }
 
-// Every line still to distil, by destination, with where it is already written; and the reports with nothing left.
-function toDistil(ctx, { project, targets } = {}) {
+// The files a destination stands for: a destination of the user (`targets`: { name, path }), a note, a file of the vault
+// or of the folder `cwd`. None when it is not there.
+function filesOf(ctx, dest, targets, cwd) {
+  const { targetFiles } = require('./lessons');
+  const own = targets.find((t) => t.name.toLowerCase() === dest.toLowerCase());
+  const open = (all) => all.filter((f) => !isPrivate(f));
+  if (own) return open(targetFiles(own.path));
+  const link = LINK.test(dest);
+  const name = link ? linkedPath(dest) : dest;
+  if (!name) return [];
+  // a path is that file; a bare name is a note, before a folder called the same
+  const at = /[./\\]/.test(name) ? fileAt(ctx, link ? null : cwd, name) : null;
+  const note = at ? null : tasks.findNote(ctx.vault, link ? linkedName(dest) : name);
+  const file = at || note || (link ? null : fileAt(ctx, cwd, name));
+  return file ? open(targetFiles(file)) : [];
+}
+
+// Every line still to distil, by destination, with what its destination already says much the same; and the reports with
+// nothing left. A line without a destination is compared with nothing: `brain distil "<lesson>"` looks everywhere.
+function toDistil(ctx, { project, targets = [], cwd } = {}) {
   const { duplicates } = require('./lessons');
-  const pending = list(ctx, 'report', { project, pending: true, targets }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  const pending = list(ctx, 'report', { project, pending: true, targets: targets.map((t) => t.name), cwd }).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
   // work in progress says it too, but that is not where it lasts
   const passing = /(^|\/)(Reports|Hand-offs|Tasks|Issues|Daily)\/|^00_Inbox\//;
   const groups = new Map();
+  const places = new Map();
+  const shown = (f) => (require('./paths').isInside(f, ctx.vault) ? relOf(ctx, f) : f);
   for (const r of pending) {
     for (const l of r.open) {
       const key = l.dest ? l.dest.toLowerCase() : '';
       if (!groups.has(key)) groups.set(key, { dest: l.dest, lines: [] });
-      const there = duplicates(l.lesson, { vault: ctx.vault, max: 50 }).find((d) => !passing.test(d.file));
-      groups.get(key).lines.push({ report: r.name, lesson: l.lesson, ...(there ? { there: `${there.file}:${there.line}` } : {}) });
+      if (l.dest && !places.has(key)) places.set(key, filesOf(ctx, l.dest, targets, cwd).filter((f) => shown(f) === f || !passing.test(shown(f))));
+      const [near] = l.dest ? duplicates(l.lesson, { files: places.get(key), max: 1 }) : [];
+      groups.get(key).lines.push({ report: r.name, lesson: l.lesson, ...(near ? { similar: { at: `${shown(near.file)}:${near.line}`, text: near.text } } : {}) });
     }
   }
   return { groups: [...groups.values()].sort((a, b) => !a.dest - !b.dest || b.lines.length - a.lines.length), closable: pending.filter((r) => !r.open.length).map((r) => r.name) };

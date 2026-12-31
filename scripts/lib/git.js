@@ -135,7 +135,7 @@ function commitPath(repo, pathspec, message, { identity, only } = {}) {
   const commit = [...identityArgs(identity), 'commit', '-q', '-m', message];
   if (take) runOn(repo, commit, take);
   else run(repo, [...commit, ...spec]);
-  return { committed: true };
+  return { committed: true, sha: run(repo, ['rev-parse', 'HEAD']), files: (take || [...staged]).length };
 }
 
 // Private files git already tracks under pathspec (they must be untracked before any commit).

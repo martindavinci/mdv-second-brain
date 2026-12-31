@@ -176,7 +176,7 @@ test('a lesson is not "already there" in a hand-off or a card', async () => {
   await m.a('hand-off', 'add', 'Half way', '--text', '- The importer needs the header row in every file');
   await m.a('task', 'add', 'The importer needs the header row in every file');
   await m.a('report', 'add', 'One', '--text', 'x', '--distil', 'The importer needs the header row in every file → MEMORY.md');
-  assert.doesNotMatch((await m.a('distil', '--reports')).text, /already there/);
+  assert.doesNotMatch((await m.a('distil', '--reports')).text, /similar in/);
 });
 
 test('boxes in a code block are not lines to distil, and equal lines are ticked one at a time', async () => {

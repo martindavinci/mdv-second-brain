@@ -63,6 +63,11 @@ function sessionContext(env, ws, sid, cwd) {
     // after a compaction or a resume the session's own checkpoint and facts, not another session's
     o.ownState = daily.ownState(v, lang, sid, now, { startedAt: s.startedAt, budget: cfg.budgets.checkpoint });
     o.facts = state.readFacts(v, sid);
+    try {
+      o.updateLines = require('./lib/updates').lines({ stateDir: env.stateDir, now, host: env.host, ask: cfg.updateCheck !== false, ...(env.root ? { root: env.root } : {}) });
+    } catch (e) {
+      logError(env, 'updates', e);
+    }
     if (!o.ownState) o.lastState = daily.lastSessionState(v, sid, cfg.budgets.checkpoint);
     try {
       o.oversize = require('./lib/distil').unclaimed(v, sid, now);
@@ -257,6 +262,11 @@ function handle(event, input, env) {
   if (!sid) return '';
   const cwd = input.cwd || process.cwd();
   const { now, stateDir } = env;
+  const { asked, unattended } = require('./lib/unattended');
+  const want = asked(env.vars);
+  if (want === false) return '';
+  // before anything is read or written for it: a pending activation waits for the chat it was made in
+  if (want === null && unattended(input, env) && !(state.readIndex(stateDir, sid) || {}).attached) return '';
 
   if (event === 'session-start') {
     const active = state.activeWorkspace(cfg, sid, cwd, { atStart: true, now, stateDir });
@@ -384,7 +394,7 @@ function run(event, input, opts = {}) {
     // a project's own config is not where the CLI looks by default from every folder: name it in the CLI line
     const cliConfig = isLocalFile(cfgFile) && !samePath(cfgFile, globalFile) ? cfgFile : null;
     // spawn: only the real hook entry (main) starts processes; callers of run() inject their own or none
-    env = { now: opts.now || new Date(), cli: opts.cli || DEFAULT_CLI, cliConfig, cfgFile, stateDir: path.join(configDir, 'state'), home: opts.home || os.homedir(), host: opts.host || 'claude', spawn: opts.spawn || null };
+    env = { now: opts.now || new Date(), cli: opts.cli || DEFAULT_CLI, cliConfig, cfgFile, stateDir: path.join(configDir, 'state'), home: opts.home || os.homedir(), host: opts.host || 'claude', spawn: opts.spawn || null, vars: opts.vars || {}, root: opts.root || null };
     return { stdout: handle(event, input, env) || '' };
   } catch (e) {
     try {
@@ -414,7 +424,7 @@ function main(argEvent) {
   try {
     // always read the event: the project config is found from its cwd, and leaving stdin unread fails the hook
     const input = readStdin();
-    out = run(argEvent || (input && EVENTS[input.hook_event_name]), input, { host: argEvent ? 'claude' : 'codex', spawn: detachedSpawn }).stdout;
+    out = run(argEvent || (input && EVENTS[input.hook_event_name]), input, { host: argEvent ? 'claude' : 'codex', spawn: detachedSpawn, vars: process.env }).stdout;
   } catch {}
   if (out) process.stdout.write(out);
   process.exitCode = 0;

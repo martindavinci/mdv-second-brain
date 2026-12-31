@@ -19,7 +19,7 @@ const DIRTY_DAYS = 3;
 const VAULT_DAYS = 3;
 const STALLED_DAYS = 14;
 const MAIN = new Set(['main', 'master']);
-const INFO = new Set(['stale-hub', 'playbook-suggestion', 'stalled', 'switches', 'rules-due', 'vault-unpushed']);
+const INFO = new Set(['left-to-prove', 'stale-hub', 'playbook-suggestion', 'stalled', 'switches', 'rules-due', 'vault-unpushed']);
 // the only kind the CLI cannot see solved: it leaves the queue with `attention done`
 const DONE_KINDS = new Set(['question']);
 const MAX_TITLE = 200;
@@ -254,6 +254,16 @@ function stalledItems(ctx, now) {
   return require('./health').stalled(ctx, { now, days: STALLED_DAYS }).map((s) => item('stalled', { ref: path.relative(ctx.vault, s.file).replace(/\\/g, '/'), project: s.project || null, title: `${s.name}: in progress, untouched for ${s.days} days`, detail: `a ${s.kind} in progress whose note has not changed for ${s.days} days`, actions: [openNote('Open note', s.file)] }));
 }
 
+// Cards closed with something still to prove (`task done --left`), until its boxes are ticked.
+function leftItems(ctx) {
+  const tasks = require('./tasks');
+  return tasks.listItems(ctx, { status: 'completed' }).flatMap((i) => {
+    const left = tasks.leftToProve(tasks.readNote(i.file));
+    if (!left.length) return [];
+    return [item('left-to-prove', { ref: path.relative(ctx.vault, i.file).replace(/\\/g, '/'), project: i.project || null, title: `${i.name}: done with ${plural(left.length, 'thing')} left to prove`, detail: left.join('; '), actions: [openNote('Open note', i.file)] })];
+  });
+}
+
 // The vault's own repo, only when its oldest commit not on any remote is more than a few days old.
 function vaultItems(cfg, ws, vault, now) {
   const v = require('./vault');
@@ -344,6 +354,7 @@ function collectLocal(ctx, cfg, ws, opts = {}) {
   out.push(...hubItems(ctx.vault, repos, brain));
   out.push(...pluginItems(repos, opts.home || os.homedir()));
   out.push(...stalledItems(ctx, now));
+  out.push(...leftItems(ctx));
   out.push(...questionItems(ctx.vault, brain));
   out.push(...outgoingItems(ctx, brain));
   out.push(...registerItems(ctx, now));

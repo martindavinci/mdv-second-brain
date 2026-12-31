@@ -749,7 +749,40 @@ function tickTodo(ctx, note, canon) {
   return { todoOpen: { ...target, open } };
 }
 
-function moveItem(ctx, name, status, { commits = [], reason } = {}) {
+// What a closed card still has to prove: boxes under a heading of their own, open until someone ticks them.
+const LEFT = { en: 'Proofs left', it: 'Prove rimaste' };
+const same = (s) => lower(String(s).replace(/\s+/g, ' ').trim());
+
+// The open boxes of a note (outside code blocks), all of them or only the ones left to prove.
+function openBoxes(body, { left = false } = {}) {
+  const lines = body.split('\n').map(notes.bare);
+  const { fenced } = notes.layout(lines);
+  let on = !left;
+  let level = 0;
+  return lines.flatMap((l, i) => {
+    if (fenced.has(i)) return [];
+    const h = notes.heading(l);
+    if (h && left && Object.values(LEFT).some((w) => same(w) === same(h[2]))) [on, level] = [true, h[1].length];
+    else if (h && left && h[1].length <= level) on = false;
+    const box = on && !h && notes.openBox(l);
+    return box ? [box[2].trim()] : [];
+  });
+}
+// The body with `left` added, each once; throws when they could not be read back from there.
+function withLeft(ctx, body, left) {
+  const there = new Set(openBoxes(body, { left: true }).map(same));
+  const add = left.map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => !there.has(same(l)) && there.add(same(l)));
+  if (!add.length) return body;
+  const lines = body.split('\n');
+  notes.insertInSection(lines, LEFT[ctx.lang] || LEFT.en, add.map((l) => `- [ ] ${l}`).join('\n'));
+  const text = lines.join('\n');
+  const read = new Set(openBoxes(text, { left: true }).map(same));
+  if (!add.every((l) => read.has(same(l)))) throw new Error('left-unreadable');
+  return text;
+}
+const leftToProve = (note) => (note.data.status === 'completed' ? openBoxes(note.body, { left: true }) : []);
+
+function moveItem(ctx, name, status, { commits = [], reason, left = [] } = {}) {
   if (!board.STATUSES.includes(status)) throw new Error('bad-status');
   const shas = checkShas(commits);
   syncFromBoard(ctx);
@@ -760,11 +793,13 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
   const note = readNote(found);
   const kind = kindOf(found, note.data);
   if (!ITEM_KINDS.includes(kind)) {
-    if (shas.length || String(reason || '').trim()) throw new Error('card-only-flags');
+    if (shas.length || left.length || String(reason || '').trim()) throw new Error('card-only-flags');
     return moveCardOnly(ctx, found, note, kind, status);
   }
   const file = found;
   const canon = nameOf(file);
+  // before anything is written: a proof that would not be seen again stops here
+  if (left.length) withLeft(ctx, note.body, left);
   const list = openBoards(ctx);
   const removed = removeCards(list, canon);
   const lines = removed ? removed.lines.slice() : [board.cardLine({ checked: false, text: `[[${canon}]]` })];
@@ -790,11 +825,18 @@ function moveItem(ctx, name, status, { commits = [], reason } = {}) {
     notes.insertInSection(lines, 'Log', `- ${today(ctx)} — ${w[status]}${shas.length ? ` (${w.commits} ${shas.join(', ')})` : ''}${why ? `: ${why}` : ''}`);
     fs.writeFileSync(file, lines.join('\n'));
   }
+  if (left.length) {
+    const { raw, body } = readNote(file);
+    fs.writeFileSync(file, raw.slice(0, raw.length - body.length) + withLeft(ctx, body, left));
+  }
   const todo = status === 'completed' ? tickTodo(ctx, note, canon) : {};
   afterWrite(ctx);
   const stage = status === 'completed' ? unproven(note) : null;
   const notLive = status === 'completed' ? (destinationsOf(note) || []).filter((d) => d.stage !== 'live') : [];
-  return { name: canon, file, ...already, ...(stage ? { unproven: stage } : {}), ...(notLive.length ? { notLive } : {}), ...todo };
+  const now = status === 'completed' ? readNote(file) : null;
+  const still = now ? leftToProve(now) : [];
+  const open = now ? openBoxes(now.body).filter((b) => !still.includes(b)) : [];
+  return { name: canon, file, ...already, ...(still.length ? { left: still } : {}), ...(open.length ? { open } : {}), ...(stage ? { unproven: stage } : {}), ...(notLive.length ? { notLive } : {}), ...todo };
 }
 
 // How far the work of a card is proven: written, built, tested, live. From tested on it needs a proof, kept in the Log.
@@ -1036,8 +1078,10 @@ function doneCards(list, idx, noteOf, now, days) {
       for (const card of board.cards(lane)) {
         const file = card.link && idx.get(lower(card.link));
         if (!file || isPrivate(file)) continue;
-        const done = parseYmd(noteOf(file).data.completed_at);
-        if (done && done.getTime() < cutoff) picked.push({ pb, file, name: nameOf(file) });
+        const note = noteOf(file);
+        const done = parseYmd(note.data.completed_at);
+        // what is left to prove would be lost in the archive
+        if (done && done.getTime() < cutoff && !leftToProve(note).length) picked.push({ pb, file, name: nameOf(file) });
       }
     }
   }
@@ -1065,7 +1109,7 @@ function archiveDone(ctx, now = new Date(), days = 14) {
 }
 
 module.exports = {
-  hasStockState,
+  hasStockState, leftToProve,
   KINDS, ITEM_KINDS, planItem, planNote, addNote, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, planSync, applySync, putBack, openBoards, planId, doneCards, planArchive, syncFromBoard, conflictLine, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, setDestinations, getDestinations, destinationsOf, destinationName, destinationLine, stageText, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,

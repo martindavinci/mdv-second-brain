@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const state = require('./state');
-const { shortId } = require('./daily');
+const { shortId, markerOf } = require('./daily');
 
 const fileOf = (vault) => path.join(vault, '.brain', 'taken.json');
 // by name, which is one in the vault and stays when the card's project is renamed
@@ -98,6 +98,7 @@ function sessions(ctx, { now = new Date(), all = false } = {}) {
   // only a card in progress is somebody's
   const taken = Object.entries(read(ctx.vault)).filter(([k]) => open.has(k) && open.get(k).status === 'in-progress');
   const out = [];
+  const holders = new Set(require('./resources').list(ctx.vault, now).map((c) => c.holder));
   for (const [key, seen] of state.lastSeen(ctx.vault)) {
     if (!all && now.getTime() - seen >= state.LIVE_MS) continue;
     const own = taken.filter(([, c]) => state.safeSid(c.session) === key);
@@ -106,7 +107,7 @@ function sessions(ctx, { now = new Date(), all = false } = {}) {
       const k = keyOf(file);
       if (open.has(k) && !own.some(([o]) => o === k)) cards.push({ name: open.get(k).name, project: open.get(k).project, written: at });
     }
-    out.push({ session: shortId(key), key, seen: new Date(seen).toISOString(), cards });
+    out.push({ session: shortId(key), key, seen: new Date(seen).toISOString(), worked: cards.length > 0 || holders.has(markerOf(key)) || state.worked(ctx.vault, key), cards });
   }
   return out.sort((a, b) => b.seen.localeCompare(a.seen));
 }

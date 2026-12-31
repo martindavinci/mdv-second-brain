@@ -40,6 +40,7 @@ const ATTENTION = [
   ['questions-to-send', (n) => `questions for ${n} group${n === 1 ? '' : 's'} to send`],
   ['stale-hub', (n) => `${n} outgrown hub${n === 1 ? '' : 's'}`],
   ['playbook-suggestion', (n) => `${n} playbook suggestion${n === 1 ? '' : 's'}`],
+  ['left-to-prove', (n) => `${n} done with proofs left`],
   ['stalled', (n) => `${n} stalled item${n === 1 ? '' : 's'}`],
   ['switches', () => 'things ready but off'],
   ['rules-due', () => 'rules to check again'],
@@ -67,10 +68,11 @@ function attentionLine(cache, { now = new Date(), project = null } = {}) {
   return `${head}${items.length} items${tail}`;
 }
 
-function projectBlock({ project, projectNoteExists, relatedHints, inProgress, staleHub, playbookLines, attentionLine: waiting, resourcesLine, publicBoardLine, handoffLine, graphLine }) {
+function projectBlock({ project, projectNoteExists, relatedHints, inProgress, staleHub, playbookLines, attentionLine: waiting, resourcesLine, publicBoardLine, handoffLine, graphLine, updateLines }) {
   const lines = [];
   if (project) lines.push(projectNoteExists ? `project: ${project} (hub 20_Projects/${project}.md)` : `project: ${project} — create 20_Projects/${project}.md (brain project add) when there is real content`);
   else lines.push('project: none (workspace level)');
+  lines.push(...(updateLines || []));
   if (staleHub) lines.push(staleHub);
   for (const l of playbookLines || []) lines.push(l);
   if (graphLine) lines.push(graphLine);

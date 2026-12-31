@@ -20,6 +20,7 @@ function defaults() {
     capturePatterns: ['docs/superpowers/specs/', 'docs/superpowers/plans/'],
     workspaces: {},
     ignore: [],
+    updateCheck: true,
     distilTargets: [],
   };
 }

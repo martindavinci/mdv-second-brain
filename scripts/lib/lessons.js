@@ -160,7 +160,8 @@ function others(vault, lessons, session, now = new Date()) {
   });
 }
 
-// Lines sharing most of the lesson's words, in the vault (vault-relative paths) and in the files or folders given.
+// Lines sharing most of the lesson's words, in the vault when given (vault-relative paths) and in the files or folders
+// given. What the brain generates (indexes, the lists inside a hub) says nothing: a card's title is not a lesson.
 function duplicates(lesson, { vault, files = [], max = 5 }) {
   const want = words(lesson);
   if (want.size < 2) return [];
@@ -173,12 +174,15 @@ function duplicates(lesson, { vault, files = [], max = 5 }) {
       return;
     }
     if (GENERATED.test(text)) return;
-    text.split(/\r?\n/).forEach((line, i) => {
+    const all = text.split(/\r?\n/);
+    const { brain } = require('./notes').layout(all);
+    all.forEach((line, i) => {
+      if (brain.has(i)) return;
       const score = share(want, words(line));
       if (score >= MIN_SHARE) hits.push({ file: shown, line: i + 1, text: clip(line.trim()), score });
     });
   };
-  for (const f of vaultNotes(vault, true)) scan(f, path.relative(vault, f).replace(/\\/g, '/'));
+  for (const f of vault ? vaultNotes(vault, true) : []) scan(f, path.relative(vault, f).replace(/\\/g, '/'));
   for (const f of files.flatMap(mdIn)) scan(f, f);
   return hits.sort((a, b) => b.score - a.score || a.file.localeCompare(b.file)).slice(0, max).map(({ score, ...h }) => h);
 }

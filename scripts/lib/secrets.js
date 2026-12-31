@@ -41,24 +41,79 @@ function spoken(line) {
   return null;
 }
 
-const linesOf = (text) => String(text).split('\n').map((raw) => raw.replace(/\{\{secret:[A-Z0-9_]+\}\}/g, ''));
+// Files where a value is written in quotes: there `password = read(x)` reads one. Not the settings and shell files,
+// where a bare word is the value.
+const CODE = /\.(?:[cm]?jsx?|[cm]?tsx?|py|rb|go|rs|java|kts?|cs|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|swift|php|lua|gd|scala|dart)$/i;
+const SECRET_NAME = /(?:password|passwd|pwd|secret|api[_-]?key|token|client[_-]?secret|[a-z]{1,40}_key)\s{0,8}[:=]+>?\s{0,8}/gi;
+// calls whose first argument says where to read, or what to ask
+const READER = /(?:^|[^\w])(?:get|getenv|env|var|fetch|getpass|input|prompt|question|open|read|load|require|lookup|find|search|match)[A-Za-z_]*!?\($/i;
+// a word with digits in it, and nothing of a name or a path, is no place to read from
+const PLACE = /^\D*$|[_.\/\\\s-]/;
+const SUBSCRIPT = /[\w)\]]\[$/;
+const MAX_CODE_LINE = 2000;
 
-function certain(line) {
-  const found = PATTERNS.find(([, re]) => re.test(line));
-  return found ? found[0] : spoken(line);
+// A line of code in parts: `code`, with every text in quotes left empty; the texts, with the code before each; the
+// comment that ends it. null when a text is not closed on the line.
+function parts(line) {
+  let code = '';
+  const texts = [];
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"' || c === "'" || c === '`') {
+      let end = i + 1;
+      while (end < line.length && line[end] !== c) end += line[end] === '\\' ? 2 : 1;
+      if (end >= line.length) return null;
+      texts.push({ text: line.slice(i + 1, end), before: code });
+      code += '""';
+      i = end;
+    } else if (/^(?:\/\/|\/\*|#|--\s)/.test(line.slice(i, i + 3)) && (c === '/' || !code.trim() || /\s$/.test(code))) return { code, texts, comment: line.slice(i) };
+    else code += c;
+  }
+  return { code, texts, comment: '' };
 }
 
-function scan(text) {
+// Whether what follows "password =" is a call or a variable: not a text, not a number, not a bare word with digits (a
+// value in a text over several lines looks like that).
+function expression(v) {
+  if (!/^[A-Za-z_$@&*(!{]/.test(v) || /^[A-Za-z]{0,3}""/.test(v)) return false;
+  const word = /^[\w$-]+/.exec(v);
+  return !word || !/\d/.test(word[0]) || /^\??(?:[.([]|::|->)/.test(v.slice(word[0].length));
+}
+
+// A line of code that only reads its secrets. In doubt it is not: then the line is judged as in any other file.
+function reads(line) {
+  if (line.length > MAX_CODE_LINE || /^\s*\*/.test(line)) return false;
+  const p = parts(line);
+  if (!p || certain(p.comment) || p.texts.some((t) => certain(t.text))) return false;
+  // a text of some length may be the value, unless it is a key or tells a reader what to read
+  if (p.texts.some((t) => t.text.length >= 6 && !SUBSCRIPT.test(t.before) && !(READER.test(t.before) && PLACE.test(t.text)))) return false;
+  const given = [...p.code.matchAll(SECRET_NAME)].map((m) => p.code.slice(m.index + m[0].length));
+  if (!given.length || !given.every(expression)) return false;
+  return !values(PASSWORD_WORD, p.code).some((v) => looksSecret(v) && !expression(v));
+}
+
+const linesOf = (text) => String(text).split('\n').map((raw) => raw.replace(/\{\{secret:[A-Z0-9_]+\}\}/g, ''));
+
+function certain(line, code = false) {
+  const skip = code && reads(line);
+  const found = PATTERNS.find(([kind, re]) => !(skip && kind === 'assignment') && re.test(line));
+  return found ? found[0] : skip ? null : spoken(line);
+}
+
+// `file`: the name of the file the text is from; in code, a line that only reads a password is no secret.
+function scan(text, { file } = {}) {
+  const code = CODE.test(file || '');
   return linesOf(text).flatMap((line, i) => {
-    const kind = certain(line);
+    const kind = certain(line, code);
     return kind ? [{ line: i + 1, kind }] : [];
   });
 }
 
 // Lines that may hold a secret: a long mixed string soon after a word such as user, token or key. Said, never refused.
-function doubts(text) {
+function doubts(text, { file } = {}) {
+  const code = CODE.test(file || '');
   return linesOf(text).flatMap((line, i) => {
-    if (certain(line) || !NEAR.test(line)) return [];
+    if (certain(line, code) || !NEAR.test(line)) return [];
     const odd = [...line.matchAll(/[^\s`"'()|,;<>[\]]{16,}/g)].filter((m) => mixed(m[0], 16) && (m[0].match(/\d/g) || []).length >= 2);
     return odd.some((m) => NEAR.test(line.slice(Math.max(0, m.index - 60), m.index))) ? [{ line: i + 1, kind: 'doubt' }] : [];
   });
@@ -100,8 +155,8 @@ function scanChanged(repo, pathspec, { only, unsure = [] } = {}) {
       throw new Error(`scan-failed: ${file}`);
     }
     if (text.includes('\0')) continue;
-    for (const h of scan(text)) hits.push({ file, ...h });
-    for (const h of doubts(text)) unsure.push({ file, ...h });
+    for (const h of scan(text, { file })) hits.push({ file, ...h });
+    for (const h of doubts(text, { file })) unsure.push({ file, ...h });
   }
   return hits;
 }

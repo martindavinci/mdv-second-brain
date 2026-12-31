@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const lock = require('./lock');
 const { ymd } = require('./names');
+const { writeWhole } = require('./files');
 
 // "until done" still ends: a session that crashed does not hold a resource forever
 const MAX_MS = 24 * 3600000;
@@ -24,7 +25,7 @@ function read(vault) {
 
 function write(vault, data) {
   fs.mkdirSync(path.dirname(fileOf(vault)), { recursive: true });
-  fs.writeFileSync(fileOf(vault), JSON.stringify(data, null, 2) + '\n');
+  writeWhole(fileOf(vault), JSON.stringify(data, null, 2) + '\n');
 }
 
 // the cap runs from the last claim by the holder (`refreshed`), the display keeps the first (`since`)

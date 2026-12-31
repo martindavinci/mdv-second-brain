@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { isPrivate } = require('./names');
+const { writeWhole } = require('./files');
 
 // Repos this process may use although another account owns them: on Windows the Codex sandbox runs as its own user,
 // and git refuses the repos it created ("dubious ownership"). Only a vault's own repo is added, and only on the
@@ -25,6 +26,11 @@ const safeArgs = () => [...trusted].flatMap((d) => ['-c', `safe.directory=${d}`]
 // Exact output: porcelain status lines start with a meaningful space, so never trim those.
 function runRaw(cwd, args, input) {
   return execFileSync('git', [...safeArgs(), ...args], { cwd, encoding: 'utf8', stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], input, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
+}
+
+// The same, as bytes.
+function runBytes(cwd, args, input) {
+  return execFileSync('git', [...safeArgs(), ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], input, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
 }
 
 function run(cwd, args, input) {
@@ -85,7 +91,7 @@ function excludeInParent(parentTop, dir) {
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   if (text.split(/\r?\n/).includes(line)) return false;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n');
+  writeWhole(file, text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n');
   return true;
 }
 
@@ -242,4 +248,4 @@ function detectIdentity(dir, { vaultDir, home = require('node:os').homedir() } =
   return name && email ? { name, email, source: 'global' } : null;
 }
 
-module.exports = { run, runRaw, trust, available, toplevel, init, excludeInParent, changedPaths, commitPath, trackedPrivate, privateInHistory, isShallow, moveFile, detectIdentity, localIdentity, identityArgs, literal };
+module.exports = { run, runRaw, runBytes, trust, available, toplevel, init, excludeInParent, changedPaths, commitPath, trackedPrivate, privateInHistory, isShallow, moveFile, detectIdentity, localIdentity, identityArgs, literal };

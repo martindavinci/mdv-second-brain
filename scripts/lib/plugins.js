@@ -3,6 +3,7 @@
 // release its manifest names.
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeWhole } = require('./files');
 
 const REGISTRY = 'https://raw.githubusercontent.com/obsidianmd/obsidian-releases/master/community-plugins.json';
 // the vault's own notes render with these: Home.md has a dataview block, the board is a Kanban board
@@ -128,13 +129,13 @@ function write(vault, staged, enable) {
   for (const { id, files } of staged) {
     const dir = path.join(pluginsDir(vault), id);
     fs.mkdirSync(dir, { recursive: true });
-    for (const name of [...FILES, 'manifest.json']) if (files[name]) fs.writeFileSync(path.join(dir, name), files[name]);
+    for (const name of [...FILES, 'manifest.json']) if (files[name]) writeWhole(path.join(dir, name), files[name]);
   }
   const add = [...staged.map((s) => s.id), ...enable];
   if (!add.length) return;
   const on = enabledList(vault);
   fs.mkdirSync(path.dirname(listFile(vault)), { recursive: true });
-  fs.writeFileSync(listFile(vault), JSON.stringify([...on, ...add.filter((id) => !on.includes(id))], null, 2));
+  writeWhole(listFile(vault), JSON.stringify([...on, ...add.filter((id) => !on.includes(id))], null, 2));
 }
 
 // lock: runs the write part, so two sessions never interleave on the vault (the downloads happen outside it).

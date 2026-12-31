@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
+const { writeWhole } = require('./files');
 
 const KEEP = 10;
 const TIMEOUT_MS = 120000;
@@ -135,12 +136,12 @@ function build(vault, project, settings, now = new Date()) {
       let id = base;
       for (let n = 2; all.some((b) => b.id === id); n++) id = `${base}-${n}`;
       fs.mkdirSync(dirOf(vault, project), { recursive: true });
-      fs.writeFileSync(path.join(dirOf(vault, project), `${id}.json.gz`), zlib.gzipSync(text));
+      writeWhole(path.join(dirOf(vault, project), `${id}.json.gz`), zlib.gzipSync(text));
       all.unshift({ id, at: now.toISOString(), commits, dirty, nodes: graph.nodes.filter((n) => !n.missing).length, edges: graph.edges.length });
     }
     const wait = all.length > KEEP ? awaited(vault) : new Set();
     const kept = all.filter((b, i) => i < KEEP || wait.has(b.id));
-    fs.writeFileSync(indexOf(vault, project), JSON.stringify(kept, null, 2) + '\n');
+    writeWhole(indexOf(vault, project), JSON.stringify(kept, null, 2) + '\n');
     for (const b of all.filter((x) => !kept.includes(x))) fs.rmSync(path.join(dirOf(vault, project), `${b.id}.json.gz`), { force: true });
     return { build: kept[0], graph, same: !!same, commit };
   });

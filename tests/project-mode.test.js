@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
-const { join } = require('node:path');
+const { join, dirname } = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { defaults, saveConfig, loadConfig, localConfigFile } = require('../scripts/lib/config');
 const { findLocal, locate } = require('../scripts/lib/locate');
@@ -117,7 +117,7 @@ test('a sandbox that forbids writing the config gets a clear way out, not a bare
   const p = project({ repo: false });
   const real = fs.writeFileSync;
   fs.writeFileSync = (file, ...rest) => {
-    if (String(file) === p.globalFile) throw Object.assign(new Error(`EPERM: operation not permitted, open '${file}'`), { code: 'EPERM', path: String(file) });
+    if (dirname(String(file)) === dirname(p.globalFile)) throw Object.assign(new Error(`EPERM: operation not permitted, open '${file}'`), { code: 'EPERM', path: String(file) });
     return real(file, ...rest);
   };
   try {

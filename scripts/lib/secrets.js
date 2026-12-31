@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const git = require('./git');
+const { writeWhole } = require('./files');
 
 const FILE = 'secrets.local.md';
 const KEY = /^[A-Z][A-Z0-9_]*$/;
@@ -196,7 +197,7 @@ function setSecret(vault, key, value) {
   const at = lines.findIndex((l, i) => i > open && i < close && l.startsWith(`${key}=`));
   if (at >= 0) lines[at] = entry;
   else lines.splice(close, 0, entry);
-  fs.writeFileSync(file, lines.join(eol));
+  writeWhole(file, lines.join(eol));
 }
 
 const placeholder = (key) => `{{secret:${key}}}`;

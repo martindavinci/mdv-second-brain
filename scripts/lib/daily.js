@@ -8,6 +8,7 @@ const git = require('./git');
 const lock = require('./lock');
 const state = require('./state');
 const { ymd, parseYmd } = require('./names');
+const { writeWhole } = require('./files');
 
 const dailyDir = (vault) => path.join(vault, '00_Inbox', 'Daily');
 const archiveDir = (vault) => path.join(vault, '90_Archive', 'Daily');
@@ -84,7 +85,7 @@ function ensureSessionSection(vault, lang, sid, date, { startedAt } = {}) {
     }
     if (!text.endsWith('\n')) text += '\n';
     text += `\n${heading}\n${markers.open(marker)}\n${rest.join('\n')}\n${markers.close(marker)}\n`;
-    fs.writeFileSync(file, text);
+    writeWhole(file, text);
     return { file, marker, continuedFrom: previous ? previous.name : null, created: true };
   });
 }
@@ -118,12 +119,12 @@ function checkpoint(vault, lang, sid, { status, next, open, log }, now = new Dat
       while (lines.length && lines[lines.length - 1] === '') lines.pop();
       lines.push(...added);
     }
-    fs.writeFileSync(file, markers.setSection(text, marker, lines.join('\n')));
+    writeWhole(file, markers.setSection(text, marker, lines.join('\n')));
     const back = sectionLines();
     for (const [key, line] of Object.entries(wanted)) if (back.find((l) => fieldOf(l) === key) !== line) lost.push(key);
     if (back.join('\n') !== lines.join('\n') && !lost.length) lost.push('log');
     if (lost.length) {
-      fs.writeFileSync(file, text);
+      writeWhole(file, text);
       throw Object.assign(new Error('checkpoint-lost'), { fields: lost, file });
     }
     return { file, marker, day: path.basename(file, '.md'), section: marker, changed, unchanged, logLines: added.length };

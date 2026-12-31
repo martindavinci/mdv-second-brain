@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { expandHome, defaultRoot } = require('./paths');
 const { LOCAL_VAULT, localConfigFile, projectOfLocal } = require('./locate');
+const { writeWhole } = require('./files');
 
 const DEFAULT_BOARD = '00_Inbox/Plan.md';
 
@@ -111,7 +112,7 @@ function saveConfig(cfg, file = configPath()) {
   const own = diffDefaults(withoutDerived(cfg), defaults()) || {};
   const out = { version: cfg.version || 1, ...own };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
+  writeWhole(file, JSON.stringify(out, null, 2) + '\n');
 }
 
 function vaultPathFor(cfg, name) {

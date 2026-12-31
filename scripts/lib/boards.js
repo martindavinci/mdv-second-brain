@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { projectName } = require('./names');
+const { writeWhole } = require('./files');
 
 const inboxOf = (ctx) => path.join(ctx.vault, '00_Inbox');
 const projectBoardFile = (ctx, p) => path.join(inboxOf(ctx), p, `${p} Plan.md`);
@@ -43,7 +44,7 @@ function readBoard(file) {
 
 function writeBoard(file, B) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, require('./board').serializeBoard(B));
+  writeWhole(file, require('./board').serializeBoard(B));
 }
 
 // Moves every card of `from` that `pick` accepts (free-text ones too, with their sub-lines)

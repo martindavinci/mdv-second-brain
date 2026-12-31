@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const state = require('./state');
 const { shortId, markerOf } = require('./daily');
+const { writeWhole } = require('./files');
 
 const fileOf = (vault) => path.join(vault, '.brain', 'taken.json');
 // by name, which is one in the vault and stays when the card's project is renamed
@@ -21,7 +22,7 @@ function read(vault) {
 
 function write(vault, data) {
   fs.mkdirSync(path.dirname(fileOf(vault)), { recursive: true });
-  fs.writeFileSync(fileOf(vault), JSON.stringify(data, null, 2) + '\n');
+  writeWhole(fileOf(vault), JSON.stringify(data, null, 2) + '\n');
 }
 
 // { session, since, seen, live } of a card, or null. `seen`: ms of the last sign of life, 0 when nothing is left of it.

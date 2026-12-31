@@ -28,7 +28,7 @@ test('a flag documented with a value takes the next word as its value', () => {
 
 test('every documented invocation passes the flag check', () => {
   const docs = ['skills/second-brain/SKILL.md', 'codex/skills/second-brain/SKILL.md', 'skills/second-brain/bootstrap.md', 'skills/second-brain/board.md', 'skills/second-brain/activation.md', 'skills/second-brain/places.md', 'commands/brain.md', 'README.md'];
-  const groups = new Set(['task', 'issue', 'feature', 'idea', 'project', 'workspace', 'secret', 'attention', 'postmortem', 'board']);
+  const groups = new Set(['task', 'issue', 'feature', 'idea', 'project', 'workspace', 'secret', 'attention', 'postmortem', 'board', 'live', 'number', 'keep-out']);
   let seen = 0;
   for (const f of docs) {
     for (const m of read(f).matchAll(/`brain ([^`]*)`/g)) {

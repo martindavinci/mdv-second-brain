@@ -6,6 +6,7 @@ const templates = require('./templates');
 const { emptyBoard } = require('./board');
 const { normalize, isInside } = require('./paths');
 const { vaultPathFor, boardPathFor, saveConfig } = require('./config');
+const { writeWhole } = require('./files');
 
 const GITIGNORE = [
   '# Second brain: session state and private notes',
@@ -49,7 +50,7 @@ function languageFor(cfg, name) {
 function writeIfMissing(file, content) {
   if (fs.existsSync(file)) return false;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
+  writeWhole(file, content);
   return true;
 }
 
@@ -60,7 +61,7 @@ function ensureGitignore(file) {
   const text = fs.readFileSync(file, 'utf8');
   const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
   const missing = GITIGNORE.split('\n').filter((l) => l && !l.startsWith('#') && !have.has(l));
-  if (missing.length) fs.writeFileSync(file, text + (text && !text.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n');
+  if (missing.length) writeWhole(file, text + (text && !text.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n');
 }
 
 // repair: also redo the structural part (folders, .gitignore lines, board, git) of a vault already born.
@@ -84,7 +85,7 @@ function ensureVault(cfg, name, { language, cfgFile, repair = false } = {}) {
   if (!born) for (const f of ROOT_FILES) writeIfMissing(path.join(vault, f), templates.fill(templates.load(lang, f), { workspace: name }));
   writeIfMissing(path.join(vault, boardPathFor(cfg, name)), emptyBoard());
   setupGit(cfg, name, vault);
-  fs.writeFileSync(marker, new Date().toISOString() + '\n');
+  writeWhole(marker, new Date().toISOString() + '\n');
   return { vault, created };
 }
 

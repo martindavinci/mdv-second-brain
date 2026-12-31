@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const boards = require('./boards');
 const { projectName, ymd, parseYmd } = require('./names');
+const { writeWhole } = require('./files');
 
 const TEXT = { en: { title: 'Ideas', general: 'General' }, it: { title: 'Idee', general: 'Generale' } };
 const LINE = /^- \[( |x|X|-)\] (.*)$/;
@@ -113,7 +114,7 @@ function writeLines(file, lines) {
   if (lines[lines.length - 1] !== '') lines.push('');
   const eol = fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('\r\n') ? '\r\n' : '\n';
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, lines.join(eol));
+  writeWhole(file, lines.join(eol));
 }
 
 function headingFor(ctx, project) {

@@ -28,7 +28,7 @@ test('build: the v1 envelope and public item fields only; snoozed and done items
   assert.equal(f.generatedAt, T0.toISOString());
   assert.deepEqual(f.remote, { ok: true, at: T0.toISOString() });
   assert.equal(f.items.length, 1);
-  assert.deepEqual(Object.keys(f.items[0]), ['id', 'kind', 'severity', 'title', 'detail', 'project', 'firstSeen', 'actions']);
+  assert.deepEqual(Object.keys(f.items[0]), ['id', 'kind', 'severity', 'for', 'title', 'detail', 'project', 'firstSeen', 'actions']);
   assert.deepEqual(feed.build(cacheOf([], T0, { ok: false, reason: 'gh not found', tried: T0.toISOString() }), 'w', T0).remote, { ok: false, reason: 'gh not found' });
 });
 

@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { normalize, isInside } = require('./paths');
 const { vaultPathFor } = require('./config');
+const { writeWhole } = require('./files');
 
 const EVERY_MS = 7 * 86400000;
 
@@ -57,7 +58,7 @@ function say(cfg, cwd, { cli, stateDir, now = new Date(), home }) {
   if (said[key] && recent(said[key])) return '';
   said = { ...Object.fromEntries(Object.entries(said).filter(([, at]) => recent(at))), [key]: now.toISOString() };
   fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(said, null, 2) + '\n');
+  writeWhole(file, JSON.stringify(said, null, 2) + '\n');
   return line(hit, cli);
 }
 

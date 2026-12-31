@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { writeWhole } = require('./files');
 
 const PENDING_TTL_MS = 10 * 60000;
 
@@ -18,7 +19,7 @@ function readJson(file) {
 
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+  writeWhole(file, JSON.stringify(data, null, 2) + '\n');
 }
 
 // --- CLI write stamps (per session, never shared) ---
@@ -26,7 +27,7 @@ function writeJson(file, data) {
 function markCliWrite(vault, sid, now = new Date()) {
   if (!sid) return;
   fs.mkdirSync(stateDirOf(vault), { recursive: true });
-  fs.writeFileSync(path.join(stateDirOf(vault), `${safeSid(sid)}.cli`), now.toISOString());
+  writeWhole(path.join(stateDirOf(vault), `${safeSid(sid)}.cli`), now.toISOString());
 }
 
 function cliLastWrite(vault, sid) {
@@ -42,23 +43,53 @@ function cliLastWrite(vault, sid) {
 // --- facts of a session (paths, commits live now, rules in force), read back after a compaction ---
 
 const FACTS_MAX = 1500;
-const factsFile = (vault, sid) => path.join(stateDirOf(vault), `${safeSid(sid)}.facts.md`);
+const FACTS = ['.facts.json', '.facts.md'];
+const factsFile = (vault, sid, ext = FACTS[0]) => path.join(stateDirOf(vault), `${safeSid(sid)}${ext}`);
 
-function readFacts(vault, sid) {
+// { general, topics: [[topic, text]] }; up to 0.18.0 one text, in a file of its own.
+function loadFacts(vault, sid) {
+  const d = readJson(factsFile(vault, sid));
+  if (d && Array.isArray(d.topics)) return { general: String(d.general || ''), topics: new Map(d.topics) };
   try {
-    return fs.readFileSync(factsFile(vault, sid), 'utf8').trim() || null;
+    return { general: fs.readFileSync(factsFile(vault, sid, FACTS[1]), 'utf8').trim(), topics: new Map() };
   } catch {
-    return null;
+    return { general: '', topics: new Map() };
   }
 }
 
-// Replaces the session's facts; empty text removes them.
-function writeFacts(vault, sid, text) {
-  const said = String(text).replace(/\r\n/g, '\n').trim();
-  if (said.length > FACTS_MAX) throw Object.assign(new Error('facts-too-long'), { length: said.length, max: FACTS_MAX });
-  if (!said) return fs.rmSync(factsFile(vault, sid), { force: true });
-  fs.mkdirSync(stateDirOf(vault), { recursive: true });
-  fs.writeFileSync(factsFile(vault, sid), said + '\n');
+const factsText = ({ general, topics }) => [general, ...[...topics].map(([k, v]) => `\u2022 ${k}: ${v}`)].filter(Boolean).join('\n');
+const readFacts = (vault, sid) => factsText(loadFacts(vault, sid)) || null;
+
+// Changes only what is given, in order: "<topic>=<text>" that topic (several lines that all are topics: each), a text
+// without one the part of no topic, "none" clears everything ("<topic>=none" that topic). `whole`: a text that takes the
+// place of all of them. → the topics kept.
+function changeFacts(vault, sid, said, { whole = false } = {}) {
+  const TOPIC = /^(\p{L}[\p{L}\p{N}_-]{0,29})=([\s\S]*)$/u;
+  return require('./lock').withLock(vault, () => {
+    const facts = whole ? { general: said.join('\n').replace(/\r\n/g, '\n').trim().replace(/^none$/i, ''), topics: new Map() } : loadFacts(vault, sid);
+    let fresh = true;
+    const parts = whole ? [] : said.map((x) => x.replace(/\r\n/g, '\n').trim()).flatMap((x) => (x.split('\n').every((l) => TOPIC.test(l)) ? x.split('\n') : [x]));
+    for (const x of parts) {
+      const m = TOPIC.exec(x);
+      if (m) {
+        const key = [...facts.topics.keys()].find((k) => k.toLowerCase() === m[1].toLowerCase()) || m[1];
+        if (/^(none)?$/i.test(m[2].trim())) facts.topics.delete(key);
+        else facts.topics.set(key, m[2].trim());
+      } else if (x.toLowerCase() === 'none') {
+        facts.general = '';
+        facts.topics.clear();
+      } else {
+        facts.general = fresh ? x : `${facts.general}\n${x}`;
+        fresh = false;
+      }
+    }
+    const text = factsText(facts);
+    if (text.length > FACTS_MAX) throw Object.assign(new Error('facts-too-long'), { length: text.length, max: FACTS_MAX });
+    if (text) writeJson(factsFile(vault, sid), { general: facts.general, topics: [...facts.topics] });
+    else fs.rmSync(factsFile(vault, sid), { force: true });
+    fs.rmSync(factsFile(vault, sid, FACTS[1]), { force: true });
+    return [...facts.topics.keys()];
+  });
 }
 
 // --- the vault files a session wrote and nobody committed yet, so that `commit` can leave the others' out ---
@@ -330,7 +361,7 @@ function activeWorkspace(cfg, sid, cwd, { atStart = false, now = new Date(), sta
 // only opened (or only read) leaves its state file and nothing else.
 function worked(vault, sid) {
   const own = (ext) => fs.existsSync(path.join(stateDirOf(vault), `${safeSid(sid)}${ext}`));
-  if (['.cli', '.facts.md', '.files.json', '.files.log', '.files.log.taken'].some(own)) return true;
+  if (['.cli', ...FACTS, '.files.json', '.files.log', '.files.log.taken'].some(own)) return true;
   const s = load(vault, sid);
   return !!s && !!(s.dirtyAt || s.flushedAt);
 }
@@ -377,7 +408,7 @@ function prune(vault, stateDir, now = new Date(), days = 30) {
 module.exports = {
   LIVE_MS, safeSid, relKey, lastSeen, sessionCardTimes,
   sessionFiles, sessionCards, recordFiles, noteFile, fileOwners, keepFiles,
-  worked, prune, othersActive, readFacts, writeFacts, FACTS_MAX,
+  worked, prune, othersActive, readFacts, changeFacts, FACTS_MAX,
   PENDING_TTL_MS, stateDirOf, markCliWrite, cliLastWrite, load, save, fresh, update, markDirty, markFlushed, shouldBlock,
   readIndex, writeIndex, bindSession, detachSession, addWorkspace, writePending, consumePending, activeWorkspace,
 };

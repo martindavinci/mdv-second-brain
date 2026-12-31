@@ -3,6 +3,7 @@
 // not expire with an update; the session comes from the agent's own environment.
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeWhole } = require('./files');
 
 const MARK = 'mdv-second-brain launcher';
 const JS = 'brain.launcher.js';
@@ -21,7 +22,7 @@ function folders(globalFile) {
 
 function record(globalFile, list) {
   fs.mkdirSync(path.dirname(globalFile), { recursive: true });
-  fs.writeFileSync(recordFile(globalFile), JSON.stringify([...new Set(list)], null, 2) + '\n');
+  writeWhole(recordFile(globalFile), JSON.stringify([...new Set(list)], null, 2) + '\n');
 }
 
 const script = (fallback) => `// ${MARK}: written by \`brain launcher\`, removed by \`brain launcher --remove\`
@@ -110,7 +111,7 @@ function install(dir, { globalFile, cli }) {
   if (taken.length) throw Object.assign(new Error('launcher-taken'), { files: taken });
   fs.mkdirSync(dir, { recursive: true });
   const made = Object.entries(files(dir, cli)).map(([n, text]) => {
-    fs.writeFileSync(path.join(dir, n), text, { mode: 0o755 });
+    writeWhole(path.join(dir, n), text, { mode: 0o755 });
     return path.join(dir, n);
   });
   record(globalFile, [...folders(globalFile), dir]);

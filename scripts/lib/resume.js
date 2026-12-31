@@ -129,4 +129,4 @@ function text(v, max) {
   return '';
 }
 
-module.exports = { build, text };
+module.exports = { build, text, linksOf };

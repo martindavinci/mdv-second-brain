@@ -11,6 +11,7 @@ const state = require('./state');
 const claims = require('./claims');
 const notes = require('./notes');
 const { noteName, isPrivate, isShortened, hardCutName, legacyNoteName, titleText, projectName, unwrapLink, ymd, parseYmd } = require('./names');
+const { writeWhole } = require('./files');
 
 const KINDS = { task: 'Tasks', issue: 'Issues', feature: 'Features' };
 const ITEM_KINDS = ['task', 'issue'];
@@ -165,7 +166,7 @@ function readNote(file) {
 
 // Writes back only the frontmatter keys that changed; the rest of the file stays as the user wrote it.
 function writeNote(ctx, file, note) {
-  fs.writeFileSync(file, noteText(ctx, note));
+  writeWhole(file, noteText(ctx, note));
 }
 
 function noteText(ctx, note) {
@@ -307,7 +308,7 @@ function saveBoards(list) {
     const out = board.serializeBoard(pb.B);
     if (out !== pb.text) {
       fs.mkdirSync(path.dirname(pb.file), { recursive: true });
-      fs.writeFileSync(pb.file, out);
+      writeWhole(pb.file, out);
       pb.text = out;
     }
   }
@@ -498,7 +499,7 @@ function putBack(files) {
   for (const [file, text] of files) {
     try {
       if (text === null) fs.rmSync(file, { force: true });
-      else if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text);
+      else if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) writeWhole(file, text);
     } catch {}
   }
 }
@@ -514,7 +515,8 @@ function applySync(ctx, plan) {
       fs.mkdirSync(path.dirname(w.file), { recursive: true });
       // before the write: one that fails half way has touched the file too
       if (w.before !== null) written.push(w);
-      fs.writeFileSync(w.file, w.after, w.before === null ? { flag: 'wx' } : undefined);
+      if (w.before === null) fs.writeFileSync(w.file, w.after, { flag: 'wx' });
+      else writeWhole(w.file, w.after);
       if (w.before === null) written.push(w);
     }
   } catch (e) {
@@ -563,7 +565,7 @@ function addNote(ctx, { title, project, template }) {
   const model = templates.own(ctx, template, { title: plan.title });
   const day = today(ctx);
   // a card, a hub or a list is made by its own command
-  const type = typeof model.type === 'string' && !(model.type in KINDS) && !['project', 'postmortem', 'report', 'handoff', 'rules', 'switches', 'questions'].includes(model.type) ? model.type : 'note';
+  const type = typeof model.type === 'string' && !(model.type in KINDS) && !['project', 'postmortem', 'report', 'handoff', 'rules', 'switches', 'live', 'numbers', 'questions'].includes(model.type) ? model.type : 'note';
   const data = { type, ...model.data, ...(plan.title !== plan.name ? { title: plan.title } : {}), ...(project ? { project: `[[${projectName(project)}]]` } : {}), created: day, updated: day };
   fs.mkdirSync(path.dirname(plan.file), { recursive: true });
   fs.writeFileSync(plan.file, frontmatter.stringify(data, model.body), { flag: 'wx' });
@@ -622,7 +624,7 @@ function addProjectHub(ctx, raw, { summary } = {}) {
   const data = { type: 'project', status: 'active', depends_on: [], used_by: [], source_of: [], built_from: [], related: [], created: day, updated: day };
   const body = templates.fill(templates.load(ctx.lang, 'project.md'), { title: p, summary: summary || '—' });
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, frontmatter.stringify(data, body));
+  writeWhole(file, frontmatter.stringify(data, body));
   afterWrite(ctx);
   return { name: p, file };
 }
@@ -636,7 +638,7 @@ function addPostmortem(ctx, { title, project }) {
   const file = path.join(dir, `${name}.md`);
   const data = { type: 'postmortem', ...(project ? { project: `[[${projectName(project)}]]` } : {}), created: day, updated: day };
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file, frontmatter.stringify(data, templates.fill(templates.load(ctx.lang, 'postmortem.md'), { title: titleText(title) })));
+  writeWhole(file, frontmatter.stringify(data, templates.fill(templates.load(ctx.lang, 'postmortem.md'), { title: titleText(title) })));
   afterWrite(ctx);
   return { name, file };
 }
@@ -725,7 +727,7 @@ function moveCardOnly(ctx, file, note, kind, status) {
   if (!moved) throw new Error('not-an-item');
   saveBoards(list);
   if (!['feature', 'project'].includes(kind) && note.data.status !== undefined && note.data.status !== status) {
-    fs.writeFileSync(file, frontmatter.setKeys(note.raw, { status, ...(note.data.updated !== undefined ? { updated: today(ctx) } : {}) }));
+    writeWhole(file, frontmatter.setKeys(note.raw, { status, ...(note.data.updated !== undefined ? { updated: today(ctx) } : {}) }));
   }
   afterWrite(ctx);
   return { name: canon, file, cardOnly: kind };
@@ -823,11 +825,11 @@ function moveItem(ctx, name, status, { commits = [], reason, left = [] } = {}) {
     const w = LOG_WORDS[ctx.lang] || LOG_WORDS.en;
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     notes.insertInSection(lines, 'Log', `- ${today(ctx)} — ${w[status]}${shas.length ? ` (${w.commits} ${shas.join(', ')})` : ''}${why ? `: ${why}` : ''}`);
-    fs.writeFileSync(file, lines.join('\n'));
+    writeWhole(file, lines.join('\n'));
   }
   if (left.length) {
     const { raw, body } = readNote(file);
-    fs.writeFileSync(file, raw.slice(0, raw.length - body.length) + withLeft(ctx, body, left));
+    writeWhole(file, raw.slice(0, raw.length - body.length) + withLeft(ctx, body, left));
   }
   const todo = status === 'completed' ? tickTodo(ctx, note, canon) : {};
   afterWrite(ctx);
@@ -870,7 +872,7 @@ function setStage(ctx, name, stage, { proof, component, env, revision } = {}) {
     const section = Object.values(PROOFS).map((x) => x.section).find((s) => sectionOf(body, s)) || p.section;
     notes.insertInSection(lines, section, `- ${today(ctx)} — ${at} — ${stage}${revision ? ` (${p.revision} ${revision})` : ''}${why ? ` — ${why}` : ''}`);
   } else notes.insertInSection(lines, 'Log', `- ${today(ctx)} — ${w.stage}: ${stage}${why ? ` — ${why}` : ''}`);
-  fs.writeFileSync(file, lines.join('\n'));
+  writeWhole(file, lines.join('\n'));
   afterWrite(ctx);
   return { name: nameOf(file), file, stage, ...(at ? { at, revision: revision || null } : {}) };
 }
@@ -1102,14 +1104,14 @@ function archiveDone(ctx, now = new Date(), days = 14) {
   }
   saveBoards(list);
   fs.mkdirSync(path.dirname(archFile), { recursive: true });
-  fs.writeFileSync(archFile, board.serializeBoard(arch));
+  writeWhole(archFile, board.serializeBoard(arch));
   for (const f of new Set(picked.map((p) => p.file))) moveToArchive(ctx, f);
   afterWrite(ctx);
   return [...new Set(picked.map((p) => p.name))];
 }
 
 module.exports = {
-  hasStockState, leftToProve,
+  hasStockState, leftToProve, openBoxes,
   KINDS, ITEM_KINDS, planItem, planNote, addNote, resolveLink, noteName, projectName, itemDir, archiveDir, scanNotes, findNote, findNotes, notFound, todoLink, itemFiles, readNote, writeNote,
   kindOf, projectOfNote, planSync, applySync, putBack, openBoards, planId, doneCards, planArchive, syncFromBoard, conflictLine, addItem, addFeature, addProjectHub, addPostmortem, moveItem, setStage, setDestinations, getDestinations, destinationsOf, destinationName, destinationLine, stageText, STAGES, setBlocked, deleteItem, listItems, showItem,
   showNote, sectionOf, truncate, archiveDone, moveToArchive, openBoards, saveBoards, removeCards, today,

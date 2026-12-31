@@ -13,6 +13,7 @@ const path = require('node:path');
 const git = require('./git');
 const lock = require('./lock');
 const { normalize } = require('./paths');
+const { writeWhole } = require('./files');
 
 const DAY = 86400000;
 const DIRTY_DAYS = 3;
@@ -20,6 +21,9 @@ const VAULT_DAYS = 3;
 const STALLED_DAYS = 14;
 const MAIN = new Set(['main', 'master']);
 const INFO = new Set(['left-to-prove', 'stale-hub', 'playbook-suggestion', 'stalled', 'switches', 'rules-due', 'vault-unpushed']);
+// what an agent can go on with by itself; the rest is the user's to decide or to do
+const AGENT = new Set(['left-to-prove', 'stale-hub', 'stalled', 'rules-due', 'playbook']);
+const turnOf = (kind) => (AGENT.has(kind) ? 'agent' : 'user');
 // the only kind the CLI cannot see solved: it leaves the queue with `attention done`
 const DONE_KINDS = new Set(['question']);
 const MAX_TITLE = 200;
@@ -41,24 +45,10 @@ function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-// Readers never see half a file: a temp file next to it, then a rename (retried: on Windows a reader holding the
-// file open makes the rename fail for a moment).
+// Readers never see half a file.
 function writeAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, text);
-  for (let i = 0; ; i++) {
-    try {
-      fs.renameSync(tmp, file);
-      return;
-    } catch (e) {
-      if (i >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) {
-        fs.rmSync(tmp, { force: true });
-        throw e;
-      }
-      sleep(20);
-    }
-  }
+  writeWhole(file, text, { inPlace: false });
 }
 
 // --- commands built from facts ---
@@ -675,5 +665,5 @@ function claimRefresh(vault, now = new Date(), everyMs = REFRESH_EVERY_MS) {
 module.exports = {
   DONE_KINDS, REMOTE_KINDS, cacheFile, questionsFile, writeAtomic, brainCommand, compareVersions, repoStatus, defaultRun, collectRemote, remoteStep,
   collectLocal, questionItems, addQuestion, readQuestions, computeEpisodes, buildCache, readCache, writeCache, visible, snooze, done,
-  withQuestions, writeOutputs, refresh, claimRefresh, refreshFile, REFRESH_EVERY_MS,
+  turnOf, withQuestions, writeOutputs, refresh, claimRefresh, refreshFile, REFRESH_EVERY_MS,
 };

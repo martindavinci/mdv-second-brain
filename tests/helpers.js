@@ -5,6 +5,9 @@ const { join, dirname } = require('node:path');
 const { defaults, loadConfig, saveConfig } = require('../scripts/lib/config');
 const vault = require('../scripts/lib/vault');
 
+// The real configuration of whoever runs the tests is never read nor written: what is next to it neither.
+process.env.MDV_SECOND_BRAIN_CONFIG = join(fs.mkdtempSync(join(os.tmpdir(), 'sb-home-')), 'config.json');
+
 const read = (f) => fs.readFileSync(f, 'utf8');
 const write = (f, s) => {
   fs.mkdirSync(dirname(f), { recursive: true });

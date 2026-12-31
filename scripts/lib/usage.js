@@ -22,13 +22,15 @@ const ADD = {
 const TEMPLATE = { template: '<name> start from this note of the vault template folder (Obsidian\'s own setting, else 80_Assets/Templates)' };
 const TEXT = { text: '<markdown>', 'text-file': '<path> the text from a file (long or multi-line text)' };
 const TOUCHES = { touches: '<node> of the project graph this work changes (repeatable): what changed in it goes in the Log when the card is done' };
+const FILE = { file: '<path> many at once: a line each, all or none (--dry-run shows them first)' };
+const WORDS_OK = { 'allow-words': 'also with words of brain keep-out in it (only when the user says so)' };
 const COMMIT = { commit: '<sha> a commit of this work (repeatable): frontmatter commits + a Log line' };
 const LEFT = { left: '<what> still to prove (repeatable): an open box in the card, listed by attention and resume until it is ticked (brain note tick)' };
 const LIST = { status: '<status> only this status', project: '<project> only this project', blocked: 'only blocked items' };
 const SHOW = { section: '<heading> only this section', 'max-chars': '<n> cut the text at n characters' };
 
 const item = (kind) => ({
-  [`${kind} add`]: { usage: `brain ${kind} add "<title>"`, flags: { ...ADD, ...TEMPLATE, ...TOUCHES, destination: '<component>@<environment> a place this work goes to, proven on its own (repeatable, two or more)' } },
+  [`${kind} add`]: { usage: `brain ${kind} add "<title>" | --file <path>`, flags: { ...ADD, ...FILE, ...TEMPLATE, ...TOUCHES, destination: '<component>@<environment> a place this work goes to, proven on its own (repeatable, two or more)' } },
   [`${kind} take`]: { usage: `brain ${kind} take "<name>" (this session works on it, and the others see it; moves it to in-progress)`, flags: { force: 'also when another live session has it (only when the user says so)' } },
   [`${kind} list`]: { usage: `brain ${kind} list`, flags: LIST },
   [`${kind} show`]: { usage: `brain ${kind} show "<name>"`, flags: SHOW },
@@ -102,13 +104,14 @@ const FLAGS = {
   recap: { usage: 'brain recap', flags: { day: 'one day', week: 'one week', month: 'one month', date: '<YYYY-MM-DD> the period around this date', project: '<project> only this project (its closed and open work, no sessions)', 'by-session': 'who did what: states, log, cards, reports and hand-offs of each session', since: '<YYYY-MM-DD|tag|sha> from then to today, with the commits of the project repo and the notes changed', audience: '<who> a line on how to write it for them (players, a client, another team)', 'max-chars': SHOW['max-chars'] } },
   adopt: { usage: 'brain adopt <vault dir> --as <workspace>', flags: { as: '<workspace>', apply: 'do it (default: dry run)', language: '<code>' } },
   index: { usage: 'brain index', flags: { plan: 'count what would go to the archive and what does not add up, write nothing' } },
-  commit: { usage: 'brain commit -m "<message>" [<note or path> …] (this session\'s work and what no session claims; with notes or paths, only those)', flags: { m: '<message>', message: '<message>', all: 'the work of the other sessions too', 'dry-run': 'print each changed file, taken or left, and why; needs no message and writes nothing' } },
+  commit: { usage: 'brain commit -m "<message>" [<note or path> …] (this session\'s work and what no session claims; with notes or paths, only those)', flags: { m: '<message>', message: '<message>', all: 'the work of the other sessions too', 'dry-run': 'print each changed file, taken or left, and why; needs no message and writes nothing', ...WORDS_OK } },
   context: { usage: 'brain context', flags: { project: ADD.project } },
   show: { usage: 'brain show "<name>"', flags: SHOW },
+  wrap: { usage: 'brain wrap "<card>" (what it still misses before you leave it, with the command for each; writes nothing)', flags: { project: '<project> the card of this project' } },
   resume: { usage: 'brain resume "<card>" (to go back to it: state, first open box, last proof, who holds it, and the hand-offs and checkpoint lines that link it; it does not take the card)', flags: { project: '<project> it must be of this project', 'max-chars': '<n> cut the texts to stay within (default 1800)' } },
   search: { usage: 'brain search "<text>"', flags: { project: LIST.project, type: '<task|issue|feature|…> only this type', limit: '<n>', archive: 'search the archive too', explain: 'where each result matched, its line, and what the excerpt leaves out' } },
-  checkpoint: { usage: 'brain checkpoint --status … --next … --open … --log … | --facts … | --ask "<question>"', flags: { facts: '<text> what this session must still know after a compaction (paths, live commits, rules in force; replaces the previous; none clears)', 'facts-file': '<path> the facts from a file', status: '<text>', next: '<text>', open: '<text>', log: '<text> one log line (repeatable)', receipt: 'read the section back: which fields changed, which were the same, how many log lines were added', ask: '<question> queue it for the user', project: ADD.project } },
-  attention: { usage: 'brain attention [snooze <id> | done <id>]', flags: { refresh: 'compute the queue again', remote: 'ask GitHub now', quiet: 'print nothing', 'new-since': '<YYYY-MM-DD> only what was first seen from that day (from the queue as it is, nothing computed)', project: '<project> only its items (with --new-since)' } },
+  checkpoint: { usage: 'brain checkpoint --status … --next … --open … --log … | --facts … | --ask "<question>"', flags: { facts: '<text> what this session must still know after a compaction (paths, live commits, rules in force; replaces the previous; none clears); <topic>=<text> changes only that topic (repeatable; <topic>=none clears it)', 'facts-file': '<path> the facts from a file', status: '<text>', next: '<text>', open: '<text>', log: '<text> one log line (repeatable)', receipt: 'read the section back: which fields changed, which were the same, how many log lines were added', ask: '<question> queue it for the user', project: ADD.project } },
+  attention: { usage: 'brain attention [snooze <id> | done <id>]', flags: { for: '<user|agent> only what the user decides or does, or what an agent can go on with', refresh: 'compute the queue again', remote: 'ask GitHub now', quiet: 'print nothing', 'new-since': '<YYYY-MM-DD> only what was first seen from that day (from the queue as it is, nothing computed)', project: '<project> only its items (with --new-since)' } },
   'attention snooze': { usage: 'brain attention snooze <id>', flags: { until: '<YYYY-MM-DD> (default tomorrow)' } },
   'attention done': { usage: 'brain attention done <id> (a question was answered)', flags: {} },
   status: { usage: 'brain status', flags: { explain: 'which configuration, workspace, project and folder a command here writes to, and why (reads only)' } },
@@ -121,7 +124,7 @@ const FLAGS = {
   'hand-off accept': { usage: 'brain hand-off accept "<name>" (this session does it; the others see who has it)', flags: { task: '<card> taken with it, both or neither', force: 'also when another live session has it (only when the user says so)' } },
   'hand-off release': { usage: 'brain hand-off release "<name>" (open for the others again, its history kept; its card is nobody\'s)', flags: { force: 'also when another live session has it (only when the user says so)' } },
   'hand-off done': { usage: 'brain hand-off done "<name>" --answer "<what was done>"', flags: { answer: '<text> kept in the note', force: 'also when another live session has it (only when the user says so)' } },
-  'switch add': { usage: 'brain switch add "<what>" (ready but still off, or a value that is only a placeholder)', flags: { decides: '<who> who turns it on', placeholder: 'a value to replace before a release: brain check counts them', project: ADD.project } },
+  'switch add': { usage: 'brain switch add "<what>" | --file <path> (ready but still off, or a value that is only a placeholder)', flags: { ...FILE, 'dry-run': 'print what would be added, write nothing', decides: '<who> who turns it on', placeholder: 'a value to replace before a release: brain check counts them', project: ADD.project } },
   'switch list': { usage: 'brain switch list', flags: { all: 'the closed ones too', placeholders: 'only placeholders', project: LIST.project } },
   'switch done': { usage: 'brain switch done <number or text> (it is on, or replaced)', flags: { note: '<text>' } },
   'rule add': { usage: 'brain rule add "<what must stay true>"', flags: { check: '<command or steps> how to see it; the brain never runs it', link: '"<node> -> <node>" a connection of the project graph that must stay: brain check fails without it', project: ADD.project } },
@@ -139,9 +142,9 @@ const FLAGS = {
   'graph page': { usage: 'brain graph page (one HTML file to search it)', flags: { out: '<file or folder> (default .brain/graph-<project>.html in the vault)', project: ADD.project } },
   sessions: { usage: 'brain sessions (who works on what: cards taken or written, since when, last sign of life)', flags: { all: 'also the sessions silent for over a day and the ones that wrote nothing' } },
   launcher: { usage: 'brain launcher [<folder of your PATH>] (a short `brain` command that survives updates; only when the user asks)', flags: { remove: 'take it away' } },
-  'question add': { usage: 'brain question add "<question>" --to <group> (for another team or person, not for the user)', flags: { to: '<group> who answers it', topic: '<text> groups it in the export', urgent: 'first in the export', about: '<node id>.<value> of the project graph: kept with its value now, and compared later', project: ADD.project } },
+  'question add': { usage: 'brain question add "<question>" | --file <path> --to <group> (for another team or person, not for the user)', flags: { ...FILE, 'dry-run': 'print what would be added, write nothing', to: '<group> who answers it', topic: '<text> groups it in the export', urgent: 'first in the export', about: '<node id>.<value> of the project graph: kept with its value now, and compared later', project: ADD.project } },
   'question list': { usage: 'brain question list', flags: { to: '<group> only this group', all: 'closed questions too, with their status', match: '<text> only the ones with it', older: '<days> only the ones open for that long' } },
-  'question export': { usage: 'brain question export --to <group> (markdown to send, no vault links)', flags: { to: '<group>', out: '<file|folder/> write it to this file; a folder gets a new dated file each time' } },
+  'question export': { usage: 'brain question export --to <group> (markdown to send, no vault links)', flags: { to: '<group>', out: '<file|folder/> write it to this file; a folder gets a new dated file each time', top: '<n> only the n to ask first: urgent, about something that is off, oldest', ...WORDS_OK } },
   'question import': { usage: 'brain question import <filled export> --to <group> (answers back into the questions note)', flags: { to: '<group>', 'dry-run': 'print what would change' } },
   'question done': { usage: 'brain question done <number or text> --to <group> (closes it; on a closed one, changes its status or answer)', flags: { to: '<group>', answer: '<text> the answer, kept next to it', status: '<answered|superseded|changes-released> (default answered)' } },
   'note add': { usage: 'brain note add "<title>" --template <name>', flags: { ...TEMPLATE, project: ADD.project } },
@@ -151,6 +154,18 @@ const FLAGS = {
   'note claim': { usage: 'brain note claim "<note>" --agent <id> (other agents cannot write it through the CLI)', flags: { minutes: '<n> how long (default 120)' } },
   'note release': { usage: 'brain note release "<note>" --agent <id>', flags: {} },
   claim: { usage: 'brain claim <resource> [<resource>…] (a shared resource: build machine, upload, test device; every session sees it)', flags: { until: '<done|HH:MM|<n>m|<n>h> how long (default done: until released, at most 24h)', note: '<text> what it is for' } },
+  live: { usage: 'brain live (what is live now: the last version of each component)', flags: { project: '<project> only this project' } },
+  'live add': { usage: 'brain live add <component>@<version> (it is out now; a step back to an old version is one more line)', flags: { commit: '<sha> what it was made from (repeatable)', cards: '<card> the work that came out with it (repeatable)', on: '<place> where, when there are several (test, production)', note: '<text>', project: ADD.project } },
+  'live off': { usage: 'brain live off <component> (it is not there any more; its lines stay in the note)', flags: { on: '<place> only there', note: '<text> why', project: '<project> only this project' } },
+  'live list': { usage: 'brain live list (every release, the oldest first)', flags: { project: '<project> only this project' } },
+  'number next': { usage: 'brain number next <series> (the next free number; it takes nothing)', flags: {} },
+  'number take': { usage: 'brain number take <series> [<n>|<from>-<to>] --for "<card or what>" (without a number, the next; exit 9: taken)', flags: { for: '<card or text> what they are for', count: '<n> how many, from the next one (default 1)', project: ADD.project } },
+  'number free': { usage: 'brain number free <series> <n>|<from>-<to> (gives a whole entry back)', flags: { note: '<text> why' } },
+  'number list': { usage: 'brain number list [<series>]', flags: {} },
+  'keep-out add': { usage: 'brain keep-out add "<words>" … (words that must not get out; "abc*" also at the start of a longer one; kept on this machine only)', flags: { workspaces: 'also the names of the other workspaces' } },
+  'keep-out remove': { usage: 'brain keep-out remove "<words>" …', flags: { workspaces: 'the names of the other workspaces may pass' } },
+  'keep-out list': { usage: 'brain keep-out list', flags: {} },
+  'keep-out check': { usage: 'brain keep-out check [<folder of a repo>] (what is not pushed yet, messages and tags too, and this machine\'s home folder; exit 5: something was found)', flags: { since: '<ref> the commits after it', all: 'the whole history, old copies kept by git too' } },
   release: { usage: 'brain release <resource> [<resource>…]', flags: { force: 'free a resource another session holds (only when the user says so)' } },
   distil: { usage: 'brain distil "<lesson>" (possible duplicates and where it can go: repo, agent memory, vault, this machine, your own; and who is writing there now; it writes no lesson)', flags: { reports: 'instead of a lesson: every line still to distil in the reports, by destination', project: LIST.project, 'text-file': '<path> one lesson per line', target: '<name> add or change a destination of yours (with --path and --when), or list them when given alone with no lesson', path: '<folder or file> where that destination is (the source, not an installed copy)', when: '<text> which lessons go there', all: 'the destination is for every workspace', forget: 'remove the destination' } },
   'step start': { usage: 'brain step start "<name>" (a step of this session: build, upload, test run; the running one ends)', flags: {} },
@@ -158,6 +173,7 @@ const FLAGS = {
   timeline: { usage: 'brain timeline (the steps of this session with durations and checkpoint lines, then the steps by time)', flags: { since: '<YYYY-MM-DD|<n>m|<n>h|<n>d> from when (default today)', all: 'the steps of every session' } },
   claims: { usage: 'brain claims (the resources and notes held now)', flags: {} },
   'note claims': { usage: 'brain note claims (the claims held now)', flags: {} },
+  'note replace': { usage: 'brain note replace "<note>" --old "<text>" --new "<text>" (only when the old text is there once; --new= takes it away)', flags: { old: '<text>', new: '<text>' } },
   'note status': { usage: 'brain note status "<task or issue>" "<text>" (replaces its state, in the section the note has for it)', flags: {} },
 };
 

@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const board = require('./board');
 const { isPrivate, projectName, unwrapLink, ymd } = require('./names');
+const { writeWhole } = require('./files');
 
 const DEFAULTS = { title: null, lang: null, accent: '#0b5d63', doneMax: 12, staleDays: 14, skipColumns: ['Discarded', 'Archive'], skipTags: ['internal'], lintWords: [] };
 // tags for who works in the vault: the card shows, they do not
@@ -173,7 +174,7 @@ const looksSecret = (card) => {
 };
 
 // What in a card should not be read outside, or breaks the public format: [{ rule, detail }].
-function lintCard(card, { done = false, words = [] } = {}) {
+function lintCard(card, { done = false, words = [], keepOut = [] } = {}) {
   const out = [];
   const add = (rule, detail) => out.push({ rule, detail });
   const text = [card.title, card.text, ...card.tags].join(' ');
@@ -188,6 +189,7 @@ function lintCard(card, { done = false, words = [] } = {}) {
   const p = PATHS.map((re) => re.exec(local)).find(Boolean);
   if (p) add('path', p[0]);
   for (const w of words) if (new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(w)}(?![\\p{L}\\p{N}_])`, 'iu').test(text)) add('word', w);
+  for (const w of require('./keepout').inLine(text, keepOut)) add('keep-out', w);
   if (/^(task|card|item|todo)\s*\d*$/i.test(card.title) || /^(untitled|new card)$/i.test(card.title) || /\{\{.*?\}\}/.test(text)) add('placeholder', card.title);
   if (card.bare) add('no-alias', 'the note\'s name shows: [[note|title for others]]');
   if (!card.date) add('no-date', '@{YYYY-MM-DD}');
@@ -199,7 +201,7 @@ function lint(lanes, s) {
   const out = [];
   for (const l of lanes) {
     for (const c of l.cards) {
-      const problems = lintCard(c, { done: l.done, words: s.lintWords });
+      const problems = lintCard(c, { done: l.done, words: s.lintWords, keepOut: s.keepOut });
       if (problems.length) out.push({ card: problems[0].rule === 'secret' ? placeOf(l, c) : c.title || c.link || '(empty)', column: l.name, problems });
     }
   }
@@ -231,7 +233,7 @@ function updateScope(vault, project, fn) {
   fn(scope);
   s.scopes[key] = scope;
   fs.mkdirSync(path.dirname(storeFile(vault)), { recursive: true });
-  fs.writeFileSync(storeFile(vault), JSON.stringify(s, null, 2) + '\n');
+  writeWhole(storeFile(vault), JSON.stringify(s, null, 2) + '\n');
   return scope;
 }
 
@@ -339,7 +341,7 @@ function writePage(ctx, { project = null, settings: s, title, file, now = new Da
   const name = `public-board${project ? `-${projectName(project)}` : ''}.html`;
   const out = !file ? path.join(ctx.vault, '.brain', name) : fs.existsSync(file) && fs.statSync(file).isDirectory() ? path.join(file, name) : file;
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, html);
+  writeWhole(out, html);
   updateScope(ctx.vault, project, (x) => {
     if (title) x.title = title;
     x.made = { ...fingerprint(lanes), refs: refsOf(lanes), columns: lanes.map((l) => l.name), at: now.toISOString() };
@@ -385,7 +387,7 @@ function renameScope(vault, from, to) {
   if (!x) return;
   delete s.scopes[scopeKey(from)];
   s.scopes[scopeKey(to)] = { ...x, project: projectName(to) };
-  fs.writeFileSync(storeFile(vault), JSON.stringify(s, null, 2) + '\n');
+  writeWhole(storeFile(vault), JSON.stringify(s, null, 2) + '\n');
 }
 
 // The flag that names a scope in a command to copy.

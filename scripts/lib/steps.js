@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const lock = require('./lock');
 const { ymd } = require('./names');
+const { writeWhole } = require('./files');
 
 const KEEP_MS = 30 * 86400000;
 const GAP_MS = 5 * 60000;
@@ -26,7 +27,7 @@ function read(vault) {
 
 function write(vault, list) {
   fs.mkdirSync(path.dirname(fileOf(vault)), { recursive: true });
-  fs.writeFileSync(fileOf(vault), JSON.stringify(list, null, 2) + '\n');
+  writeWhole(fileOf(vault), JSON.stringify(list, null, 2) + '\n');
 }
 
 function closeOpen(list, session, now, { next = false } = {}) {

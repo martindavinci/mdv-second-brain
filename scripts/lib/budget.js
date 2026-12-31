@@ -6,6 +6,7 @@ const frontmatter = require('./frontmatter');
 const { defaults } = require('./config');
 const { isPrivate, parseYmd } = require('./names');
 const projects = require('./projects');
+const { writeWhole } = require('./files');
 
 const budgetsOf = (ctx) => ({ ...defaults().budgets, ...(ctx.budgets || {}) });
 const rel = (ctx, f) => path.relative(ctx.vault, f).replace(/\\/g, '/');
@@ -106,8 +107,8 @@ function rotateLogs(ctx) {
   for (const { file, archFile, name, moved, text } of plan) {
     fs.mkdirSync(path.dirname(archFile), { recursive: true });
     const prev = fs.existsSync(archFile) ? fs.readFileSync(archFile, 'utf8').replace(/\n*$/, '\n') : `# ${name} — Log\n\n`;
-    fs.writeFileSync(archFile, prev + moved.join('\n') + '\n');
-    fs.writeFileSync(file, text);
+    writeWhole(archFile, prev + moved.join('\n') + '\n');
+    writeWhole(file, text);
   }
   return plan.length;
 }
@@ -137,8 +138,8 @@ function archiveDecisions(ctx, now = new Date(), days = 14) {
   if (!moved.length) return 0;
   fs.mkdirSync(path.dirname(arch), { recursive: true });
   const prev = fs.existsSync(arch) ? fs.readFileSync(arch, 'utf8').replace(/\n*$/, '\n') : '# Decisions Archive\n\n';
-  fs.writeFileSync(arch, prev + moved.join('\n') + '\n');
-  fs.writeFileSync(file, kept.join('\n'));
+  writeWhole(arch, prev + moved.join('\n') + '\n');
+  writeWhole(file, kept.join('\n'));
   return moved.length;
 }
 

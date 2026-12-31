@@ -6,6 +6,7 @@ const markers = require('./markers');
 const boards = require('./boards');
 const templates = require('./templates');
 const projects = require('./projects');
+const { writeWhole } = require('./files');
 
 const TEXT = {
   en: { cols: ['Project', 'Board', 'In Progress', 'ToDo', 'Bugs', 'Ideas', 'Last activity'], none: '—', board: 'Board', features: 'Features', work: 'Open work', ideas: 'Open ideas', notes: 'Notes' },
@@ -61,7 +62,7 @@ function hubIndex(ctx, p, items, ideaList, features) {
 }
 
 function writeIfChanged(file, text) {
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text);
+  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) writeWhole(file, text);
 }
 
 // `put(file, text)`: what to do with Home and each hub; written unless told.

@@ -12,6 +12,7 @@ const lock = require('./lock');
 const state = require('./state');
 const { likeness } = require('./lessons');
 const { noteName, ymd, parseYmd } = require('./names');
+const { writeWhole } = require('./files');
 
 const WORDS = {
   en: { note: 'Questions', for: 'Questions for', general: 'General', answer: 'Answer', urgent: 'urgent', other: 'Other' },
@@ -50,7 +51,7 @@ function filesFor(ctx, to) {
 
 function touch(ctx, file, text) {
   const day = ymd(ctx.now || new Date());
-  fs.writeFileSync(file, frontmatter.setKeys(text, { updated: day }));
+  writeWhole(file, frontmatter.setKeys(text, { updated: day }));
   if (ctx.sid) state.markCliWrite(ctx.vault, ctx.sid, ctx.now || new Date());
 }
 
@@ -203,11 +204,24 @@ function done(ctx, { to, query, answer, status }) {
   return lock.withLock(ctx.vault, () => close(ctx, findLine(files, query), { answer, status }));
 }
 
-// The open questions for a group as markdown to send: no vault links, grouped by project and, where given, by topic;
-// the groups with something urgent come first, and the urgent questions first in them.
-function exportText(ctx, { to, changed = () => null }) {
+// The open questions for a group, or the `top` to ask first: the urgent ones, then those about something that is still off
+// (`brain switch`), then the oldest. → { questions (as the note has them), left }
+function first(ctx, { to, top }) {
   const open = list(ctx, { to });
   if (!open.length) throw Object.assign(new Error('no-questions'), { to });
+  if (top === undefined || top >= open.length) return { questions: open, left: 0 };
+  const off = require('./registers').list(ctx, 'switches');
+  const linked = (s) => [...s.matchAll(/\[\[([^\]|#]+)/g)].map((m) => m[1].trim().toLowerCase());
+  const waits = (q) => off.some((s) => (!s.project || !q.project || s.project.toLowerCase() === q.project.toLowerCase()) && (likeness(`${plain(q.text)} ${q.topic || ''}`, plain(s.text)) > 0 || linked(s.text).some((l) => linked(q.text).includes(l))));
+  const rank = open.map((q, i) => ({ q, i, r: q.urgent ? 0 : waits(q) ? 1 : 2 }));
+  const picked = new Set(rank.sort((a, b) => a.r - b.r || a.q.date.localeCompare(b.q.date) || a.i - b.i).slice(0, top).map((x) => x.q));
+  return { questions: open.filter((q) => picked.has(q)), left: open.length - top };
+}
+
+// The open questions for a group as markdown to send: no vault links, grouped by project and, where given, by topic;
+// the groups with something urgent come first, and the urgent questions first in them.
+function exportText(ctx, { to, changed = () => null, top }) {
+  const open = first(ctx, { to, top }).questions;
   const w = wordsOf(ctx.lang);
   const groups = new Map();
   for (const q of open) {
@@ -215,9 +229,9 @@ function exportText(ctx, { to, changed = () => null }) {
     groups.set(k, [...(groups.get(k) || []), q]);
   }
   const out = [`# ${w.for} ${open[0].to} — ${ymd(ctx.now || new Date())}`, ''];
-  const first = (a, b) => !a.some((q) => q.urgent) - !b.some((q) => q.urgent);
+  const urgentFirst = (a, b) => !a.some((q) => q.urgent) - !b.some((q) => q.urgent);
   const lines = (qs) => [...qs].sort((a, b) => !a.urgent - !b.urgent).flatMap((q, i) => [`${i + 1}. ${q.urgent ? `[${w.urgent}] ` : ''}${sent(q, changed(q))}`, `   ${w.answer}:`]);
-  for (const [k, qs] of [...groups].sort((a, b) => first(a[1], b[1]))) {
+  for (const [k, qs] of [...groups].sort((a, b) => urgentFirst(a[1], b[1]))) {
     out.push(`## ${k}`, '');
     if (!qs.some((q) => q.topic)) {
       out.push(...lines(qs), '');
@@ -225,14 +239,14 @@ function exportText(ctx, { to, changed = () => null }) {
     }
     const topics = new Map();
     for (const q of qs) topics.set(q.topic || '', [...(topics.get(q.topic || '') || []), q]);
-    for (const [t, ts] of [...topics].sort((a, b) => !a[0] - !b[0] || first(a[1], b[1]))) out.push(`### ${t || w.other}`, '', ...lines(ts), '');
+    for (const [t, ts] of [...topics].sort((a, b) => !a[0] - !b[0] || urgentFirst(a[1], b[1]))) out.push(`### ${t || w.other}`, '', ...lines(ts), '');
   }
   return out.join('\n');
 }
 
 // A new file in the folder each time (never an old one rewritten): "<Questions for g> — <date>.md", " (2)" when taken.
-function exportFile(ctx, { to, dir, changed }) {
-  const md = exportText(ctx, { to, changed });
+function exportFile(ctx, { to, dir, changed, top }) {
+  const md = exportText(ctx, { to, changed, top });
   const w = wordsOf(ctx.lang);
   const base = noteName(`${w.for} ${list(ctx, { to })[0].to} — ${ymd(ctx.now || new Date())}`);
   fs.mkdirSync(dir, { recursive: true });
@@ -324,4 +338,4 @@ function importAnswers(ctx, { to, text, dryRun = false }) {
   return dryRun ? run() : lock.withLock(ctx.vault, run);
 }
 
-module.exports = { renameProject, add, list, done, exportText, exportFile, importAnswers, STATUSES };
+module.exports = { renameProject, add, list, first, done, exportText, exportFile, importAnswers, STATUSES };

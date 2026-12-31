@@ -6,6 +6,7 @@ const frontmatter = require('./frontmatter');
 const board = require('./board');
 const git = require('./git');
 const { projectName, unwrapLink, parseYmd, ymd } = require('./names');
+const { writeWhole } = require('./files');
 
 const KNOWN_TOP = new Set(['00_Daily', '00_Work', '00_Inbox', '10_Notes', '20_Projects', '80_Assets', '90_Archive']);
 const KNOWN_ROOT_FILES = new Set(['AGENTS.md', 'WORKFLOW.md', 'TOOLS.md', 'DECISIONS.md', 'MEMORY.md', 'Home.md', 'TASKS.md', 'secrets.local.md', '.gitignore', '.gitattributes']);
@@ -170,7 +171,7 @@ function rewriteLinks(src, moves) {
       return name ? `[[${name}${rest}]]` : all;
     });
     if (next !== text) {
-      fs.writeFileSync(file, next);
+      writeWhole(file, next);
       changed++;
     }
   }

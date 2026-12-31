@@ -9,6 +9,7 @@ const path = require('node:path');
 const frontmatter = require('./frontmatter');
 const git = require('./git');
 const projects = require('./projects');
+const { writeWhole } = require('./files');
 
 const MAX_COMMITS = 20;
 const GENERATED = /<!-- brain:([\w-]+) -->[\s\S]*?<!-- \/brain:\1 -->/g;
@@ -65,7 +66,7 @@ function track(vault, repos) {
   }
   if (!changed) return;
   fs.mkdirSync(path.dirname(recordFile(vault)), { recursive: true });
-  fs.writeFileSync(recordFile(vault), JSON.stringify(rec, null, 2) + '\n');
+  writeWhole(recordFile(vault), JSON.stringify(rec, null, 2) + '\n');
 }
 
 function check(vault, r) {

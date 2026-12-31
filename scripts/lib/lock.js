@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { normalize } = require('./paths');
+const { recover } = require('./files');
 
 const held = new Map();
 // clocks and start times are rounded
@@ -120,6 +121,8 @@ function withLock(vault, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
   }
   held.set(key, 1);
   try {
+    // what a command that died was writing, before anyone reads it
+    recover(vault);
     return fn();
   } finally {
     held.delete(key);

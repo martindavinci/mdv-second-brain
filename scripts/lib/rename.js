@@ -7,6 +7,7 @@ const path = require('node:path');
 const frontmatter = require('./frontmatter');
 const projects = require('./projects');
 const { projectName } = require('./names');
+const { writeWhole } = require('./files');
 
 // Link rewriting leaves tool folders alone; moving a project folder takes everything in it.
 const SKIP = new Set(['.brain', '.obsidian', '.git', '.trash']);
@@ -155,12 +156,12 @@ function applyRename(ctx, plan) {
     const { project, type } = frontmatter.parse(next).data;
     if (typeof project === 'string' && !project.trim().startsWith('[[') && project.toLowerCase() === from.toLowerCase()) next = frontmatter.setKeys(next, { project: to });
     if (type === 'questions') next = require('./questions').renameProject(next, from, to);
-    if (type === 'switches' || type === 'rules') next = require('./registers').renameProject(type, next, from, to);
+    if (Object.hasOwn(require('./registers').KINDS, type || '')) next = require('./registers').renameProject(type, next, from, to);
     const title = titles.get(file);
     if (title && title[0] !== title[1]) next = next.replace(new RegExp(`^# ${esc(title[0])}$`, 'm'), () => `# ${title[1]}`);
     if (/(^|\s)Ideas\.md$/.test(path.basename(file))) next = next.replace(new RegExp(`^## ${esc(from)}$`, 'gmi'), () => `## ${to}`);
     if (next !== text) {
-      fs.writeFileSync(file, next);
+      writeWhole(file, next);
       if (links(text) !== text) linksRewritten++;
     }
   }

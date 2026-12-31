@@ -11,6 +11,7 @@ const projects = require('./projects');
 const { isInside } = require('./paths');
 const { resolveWorkspace, isVault, worktreeMain } = require('./resolve');
 const { projectName, unwrapLink } = require('./names');
+const { writeWhole } = require('./files');
 
 const recordFile = (vault) => path.join(vault, '.brain', 'repos.json');
 
@@ -25,7 +26,7 @@ function readRecord(vault) {
 
 function writeRecord(vault, record) {
   fs.mkdirSync(path.dirname(recordFile(vault)), { recursive: true });
-  fs.writeFileSync(recordFile(vault), JSON.stringify(record, null, 2) + '\n');
+  writeWhole(recordFile(vault), JSON.stringify(record, null, 2) + '\n');
 }
 
 function exclusion(cfg, ws, dir, vaultDir) {
@@ -375,7 +376,7 @@ function apply(ctx, p) {
     const hub = projects.findHub(ctx.vault, r.project);
     const text = fs.readFileSync(hub, 'utf8');
     const next = setRepoSection(text, section(ctx.lang, r, r.facts));
-    if (next !== text) fs.writeFileSync(hub, next);
+    if (next !== text) writeWhole(hub, next);
     record[r.project] = { folder: r.folder, remotes: r.facts.remotes.map((x) => x.url), root: r.facts.root };
   }
   for (const p2 of Object.keys(record)) if (!projects.findHub(ctx.vault, p2)) delete record[p2];

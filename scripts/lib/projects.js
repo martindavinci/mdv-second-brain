@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
 const { isPrivate, projectName, unwrapLink, ymd } = require('./names');
+const { writeWhole } = require('./files');
 
 const ROOT = '20_Projects';
 
@@ -88,7 +89,7 @@ function setRelation(vault, p, key, other, remove, day) {
   if (remove !== linked(list, other)) return false;
   const next = remove ? list.filter((v) => (unwrapLink(v) || '').toLowerCase() !== other.toLowerCase()) : [...list, `[[${other}]]`];
   const file = findHub(vault, p);
-  fs.writeFileSync(file, frontmatter.setKeys(fs.readFileSync(file, 'utf8'), { [key]: next, updated: day }));
+  writeWhole(file, frontmatter.setKeys(fs.readFileSync(file, 'utf8'), { [key]: next, updated: day }));
   return true;
 }
 

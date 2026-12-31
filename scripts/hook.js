@@ -45,6 +45,7 @@ function sessionContext(env, ws, sid, cwd) {
     state.save(v, sid, s);
     const ctx = { vault: v, boardFile: path.join(v, boardPathFor(cfg, ws)), lang };
     o.publicBoardLine = boardReminder(cfg, ws, ctx);
+    o.liveLine = require('./lib/live').line(ctx, o.project);
     o.handoffLine = require('./lib/papers').waitingLine(ctx, sid, o.project);
     const [lastGraph] = o.project && ((cfg.workspaces[ws].graphs || {})[o.project]) ? require('./lib/graph').builds(v, o.project) : [];
     if (lastGraph) o.graphLine = `dependency graph (read ${require('./lib/names').ymd(new Date(lastGraph.at))}): \`graph why "<node>"\` before you change something, \`graph build\` then \`graph diff\` after`;

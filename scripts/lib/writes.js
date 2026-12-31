@@ -6,6 +6,24 @@ const path = require('node:path');
 const { isInside } = require('./paths');
 
 const watching = new Set();
+// for `undoable`: what each file was before it was first touched
+const saving = new Set();
+
+function save(...files) {
+  if (!saving.size) return;
+  for (const f of files) {
+    if (typeof f !== 'string') continue;
+    const p = path.resolve(f);
+    for (const m of saving) {
+      if (m.has(p)) continue;
+      try {
+        m.set(p, fs.readFileSync(p));
+      } catch {
+        m.set(p, null);
+      }
+    }
+  }
+}
 
 // The files of a folder that was moved or is about to go; the path itself when it is a file.
 function filesOf(p) {
@@ -29,7 +47,11 @@ function noteMove(from, to) {
 function watched(name) {
   const real = fs[name];
   const wrap = (...args) => {
-    if (name === 'rmSync' || name === 'unlinkSync') note(...filesOf(String(args[0])));
+    if (name === 'rmSync' || name === 'unlinkSync') {
+      note(...filesOf(String(args[0])));
+      save(...filesOf(String(args[0])));
+    } else if (name === 'renameSync') save(String(args[0]), String(args[1]));
+    else save(name === 'copyFileSync' ? args[1] : args[0]);
     const r = real.apply(fs, args);
     if (name === 'renameSync') noteMove(String(args[0]), String(args[1]));
     else if (name === 'copyFileSync') note(args[1]);
@@ -59,4 +81,22 @@ function during(vault, fn) {
   return r;
 }
 
-module.exports = { during, noteMove };
+// Runs `fn` in the vault, all or nothing: when it throws, every note it wrote is as it was before.
+function undoable(vault, fn) {
+  const before = new Map();
+  saving.add(before);
+  const r = during(vault, fn);
+  saving.delete(before);
+  if (!r.error) return r.value;
+  for (const [file, was] of before) {
+    const rel = path.relative(vault, file);
+    if (!isInside(file, vault) || rel.split(path.sep).some((s) => s.startsWith('.'))) continue;
+    try {
+      if (was === null) fs.rmSync(file, { force: true });
+      else if (!fs.existsSync(file) || !fs.readFileSync(file).equals(was)) require('./files').writeWhole(file, was);
+    } catch {}
+  }
+  throw r.error;
+}
+
+module.exports = { undoable, during, noteMove };

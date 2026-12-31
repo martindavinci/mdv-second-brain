@@ -10,6 +10,7 @@ const tasks = require('./tasks');
 const templates = require('./templates');
 const { shortId } = require('./daily');
 const { isPrivate, projectName, unwrapLink, ymd, parseYmd } = require('./names');
+const { writeWhole } = require('./files');
 
 const DIRS = { report: 'Reports', handoff: 'Hand-offs' };
 const WORDS = {
@@ -136,7 +137,7 @@ function pick(ctx, type, name) {
   return found;
 }
 
-const setData = (ctx, file, values) => fs.writeFileSync(file, frontmatter.setKeys(fs.readFileSync(file, 'utf8'), { ...values, updated: ymd(nowOf(ctx)) }));
+const setData = (ctx, file, values) => writeWhole(file, frontmatter.setKeys(fs.readFileSync(file, 'utf8'), { ...values, updated: ymd(nowOf(ctx)) }));
 
 // Ticks one line to distil (its text or part of it), or all of them; with none left the report is closed.
 function mark(ctx, name, query) {
@@ -149,7 +150,7 @@ function mark(ctx, name, query) {
   if (q) hits = hits.slice(0, 1);
   const lines = fs.readFileSync(r.file, 'utf8').split('\n');
   for (const { at } of hits) lines[at] = lines[at].replace('[ ]', '[x]');
-  fs.writeFileSync(r.file, lines.join('\n'));
+  writeWhole(r.file, lines.join('\n'));
   const left = r.open.length - hits.length;
   setData(ctx, r.file, left ? {} : { distilled: ymd(nowOf(ctx)) });
   return { name: r.name, file: r.file, ticked: hits.map((l) => l.text), left };

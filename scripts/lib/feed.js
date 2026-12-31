@@ -4,13 +4,13 @@
 // only when something other than its generation time changed.
 const fs = require('node:fs');
 const path = require('node:path');
-const { visible, writeAtomic } = require('./attention');
+const { visible, writeAtomic, turnOf } = require('./attention');
 
 const FORMAT = 'attention-feed';
 const VERSION = 1;
 const SOURCE = 'mdv-second-brain';
 
-const publicItem = (i) => ({ id: i.id, kind: i.kind, severity: i.severity, title: i.title, detail: i.detail || '', project: i.project || null, firstSeen: i.firstSeen, actions: i.actions || [] });
+const publicItem = (i) => ({ id: i.id, kind: i.kind, severity: i.severity, for: turnOf(i.kind), title: i.title, detail: i.detail || '', project: i.project || null, firstSeen: i.firstSeen, actions: i.actions || [] });
 
 function publicRemote(r = {}) {
   return { ok: !!r.ok, ...(r.reason ? { reason: r.reason } : {}), ...(r.at ? { at: r.at } : {}) };

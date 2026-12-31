@@ -7,6 +7,7 @@ const frontmatter = require('./frontmatter');
 const { DIRS } = require('./vault');
 const tasks = require('./tasks');
 const { isPrivate, noteName, parseYmd } = require('./names');
+const { writeWhole } = require('./files');
 
 const DAY = 86400000;
 const lower = (s) => String(s).normalize('NFC').toLowerCase();
@@ -163,14 +164,14 @@ function check(ctx, { now = new Date(), days = 14, fix = false, skipOrphans = []
     if (edits.length) {
       let out = text;
       for (const e of edits.reverse()) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-      fs.writeFileSync(file, out);
+      writeWhole(file, out);
     }
   }
 
   // folders of reports or logs that nothing links to on purpose
   const skipped = (r) => skipOrphans.some((d) => lower(r).startsWith(`${lower(d)}/`));
-  // reports, hand-offs, switches and rules are found through their own lists
-  const listed = (r) => ['report', 'handoff', 'switches', 'rules'].includes(frontmatter.parse(fs.readFileSync(path.join(vault, r), 'utf8')).data.type);
+  // reports, hand-offs, switches, rules, releases and numbers are found through their own lists
+  const listed = (r) => ['report', 'handoff', 'switches', 'rules', 'live', 'numbers'].includes(frontmatter.parse(fs.readFileSync(path.join(vault, r), 'utf8')).data.type);
   const orphans = inv.live.map((f) => relOf(vault, f)).filter((r) => isOrphanCandidate(r) && !skipped(r) && !incoming.has(lower(path.basename(r, '.md'))) && !listed(r)).sort();
 
   const stale = stalled(ctx, { now, days }).map(({ file, ...s }) => s);

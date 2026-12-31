@@ -11,6 +11,7 @@ const path = require('node:path');
 const frontmatter = require('./frontmatter');
 const projects = require('./projects');
 const { unwrapLink, ymd } = require('./names');
+const { writeWhole } = require('./files');
 
 const NOTES = '10_Notes';
 const MAX_BYTES = 1024 * 1024;
@@ -285,7 +286,7 @@ function setList(vault, raw, key, value, { remove = false, day = ymd() } = {}) {
   const has = list.some(same);
   if (remove !== has) return { project, changed: false };
   const next = remove ? list.filter((v) => !same(v)) : [...list, value];
-  fs.writeFileSync(file, frontmatter.setKeys(text, { [key]: next, updated: day }));
+  writeWhole(file, frontmatter.setKeys(text, { [key]: next, updated: day }));
   return { project, changed: true };
 }
 

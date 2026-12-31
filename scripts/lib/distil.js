@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const frontmatter = require('./frontmatter');
+const { writeWhole } = require('./files');
 
 const WORDS = {
   en: { prefix: 'Distil', status: (c, b, n) => `${c}/${b} chars: ${n} is over budget — rewrite the current truth shorter, move history to a linked note.` },
@@ -88,7 +89,7 @@ function sync(ctx, oversize) {
 
   const say = (file, o) => {
     const said = w.status(o.chars, o.budget, `[[${noExt(o.file)}|${base(o)}]]`);
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/(## (?:Status|Stato)\r?\n)[^\r\n]*/, (_, h) => h + said));
+    writeWhole(file, fs.readFileSync(file, 'utf8').replace(/(## (?:Status|Stato)\r?\n)[^\r\n]*/, (_, h) => h + said));
   };
 
   for (const { o, card } of over) {

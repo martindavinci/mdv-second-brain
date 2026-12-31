@@ -60,7 +60,7 @@ test('attention_json_lists_items', { skip: !hasGit }, async () => {
   assert.equal(feed.workspace, 'w');
   assert.deepEqual(feed.remote, { ok: true, at: feed.remote.at });
   const [it] = feed.items.filter((i) => i.kind === 'unpushed');
-  assert.deepEqual(Object.keys(it).sort(), ['actions', 'detail', 'firstSeen', 'id', 'kind', 'project', 'severity', 'title']);
+  assert.deepEqual(Object.keys(it).sort(), ['actions', 'detail', 'firstSeen', 'for', 'id', 'kind', 'project', 'severity', 'title']);
   assert.equal(it.actions[0].value, `git -C "${dir}" push origin main`);
   assert.ok(fs.existsSync(join(m.vault, '.brain', 'attention.json')));
   const human = await cli(['attention']);

@@ -1,6 +1,7 @@
 'use strict';
 // Lists kept one line per entry in a note of 10_Notes: switches (what is ready but still off, or a value that is only a
-// placeholder) and rules (what must stay true, and how to see that it does). The CLI never runs what a rule says to check.
+// placeholder), rules (what must stay true, and how to see that it does), what is live (live.js) and the numbers taken
+// (numbers.js). The CLI never runs what a rule says to check.
 // A line: `- [ ] <date> — <text>[ · <field>: <value>]…`, `[x]` once closed; rules have no box while they hold.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -8,10 +9,14 @@ const frontmatter = require('./frontmatter');
 const claims = require('./claims');
 const { bare } = require('./notes');
 const { ymd, parseYmd } = require('./names');
+const { writeWhole } = require('./files');
 
 const KINDS = {
   switches: { en: 'Switches', it: 'Interruttori', box: '[ ] ', fields: ['decides', 'kind', 'project', 'closed'] },
   rules: { en: 'Rules', it: 'Regole', box: '', fields: ['check', 'link', 'checked', 'project', 'closed'] },
+  // `log`: the same text may come back
+  live: { en: 'Live', it: 'Online', box: '', log: true, fields: ['on', 'commit', 'cards', 'note', 'project', 'closed'] },
+  numbers: { en: 'Numbers', it: 'Numeri', box: '', log: true, fields: ['for', 'session', 'project', 'closed'] },
 };
 const DAYS = { switches: 14, rules: 90 };
 const LINE = /^- (?:\[( |x|X)\] )?(\d{4}-\d{2}-\d{2}) — (.*)$/;
@@ -32,7 +37,9 @@ function fileOf(ctx, kind) {
       return null;
     }
   };
-  const found = names.map((f) => path.join(dir, f)).find((f) => typeOf(f) === kind);
+  // its own name first: no need to open every note
+  const usual = [KINDS[kind].en, KINDS[kind].it].map((n) => `${n}.md`).filter((n) => names.includes(n));
+  const found = [...usual, ...names].map((f) => path.join(dir, f)).find((f) => typeOf(f) === kind);
   if (found) return found;
   // a note of the user with that name is not the list
   const other = require('./tasks').findNote(ctx.vault, KINDS[kind][ctx.lang] || KINDS[kind].en);
@@ -59,6 +66,9 @@ function parseLine(kind, raw) {
 }
 
 const lineOf = (kind, e) => `- ${e.open ? KINDS[kind].box : '[x] '}${e.date} — ${e.text}${KINDS[kind].fields.filter((f) => e[f]).map((f) => ` · ${f}: ${e[f]}`).join('')}`;
+
+// The list's note under the name the plugin gives it, when it is there.
+const pathOf = (ctx, kind) => [KINDS[kind].en, KINDS[kind].it].map((n) => path.join(ctx.vault, '10_Notes', `${n}.md`)).find((f) => fs.existsSync(f)) || null;
 
 // Entries with their number (`n`): the position in the note, closed ones counted, so it never changes.
 function entries(ctx, kind) {
@@ -89,7 +99,7 @@ const clean = (s) => oneLine(s).replace(/ · (?=[a-z]+: )/g, ' - ');
 function add(ctx, kind, text, fields = {}) {
   const t = clean(text);
   if (!t) throw fail('empty-title');
-  const twin = list(ctx, kind).find((e) => e.text.toLowerCase() === t.toLowerCase() && (e.project || '') === (fields.project || ''));
+  const twin = !KINDS[kind].log && list(ctx, kind).find((e) => e.text.toLowerCase() === t.toLowerCase() && (e.project || '') === (fields.project || ''));
   if (twin) throw fail('entry-open', { date: twin.date, text: twin.text, n: twin.n });
   const file = fileOf(ctx, kind);
   const day = ymd(nowOf(ctx));
@@ -103,7 +113,7 @@ function add(ctx, kind, text, fields = {}) {
   const nl = raw.includes('\r\n') ? '\r\n' : '\n';
   const body = raw.replace(/(\r?\n)*$/, '');
   const last = body.slice(body.lastIndexOf('\n') + 1);
-  fs.writeFileSync(file, frontmatter.setKeys(`${body}${parseLine(kind, last) ? nl : nl + nl}${line}${nl}`, { updated: day }));
+  writeWhole(file, frontmatter.setKeys(`${body}${parseLine(kind, last) ? nl : nl + nl}${line}${nl}`, { updated: day }));
   return { file, line, n: entries(ctx, kind).length };
 }
 
@@ -129,7 +139,7 @@ function change(ctx, kind, query, fn) {
   const lines = fs.readFileSync(file, 'utf8').split('\n');
   fn(e);
   lines[i] = lineOf(kind, e) + (lines[i].endsWith('\r') ? '\r' : '');
-  fs.writeFileSync(file, frontmatter.setKeys(lines.join('\n'), { updated: ymd(nowOf(ctx)) }));
+  writeWhole(file, frontmatter.setKeys(lines.join('\n'), { updated: ymd(nowOf(ctx)) }));
   return { n, file, line: lineOf(kind, e) };
 }
 
@@ -144,4 +154,4 @@ function text(kind, e) {
   return `${head}${e.checked ? ` — checked ${e.checked}` : ' — never checked'}${e.closed ? ` → ${note(e.closed)}` : ''}${e.link ? `\n  connection: ${e.link}` : ''}${e.check ? `\n  check: ${e.check}` : ''}`;
 }
 
-module.exports = { DAYS, renameProject, add, list, close, verify, text, since };
+module.exports = { KINDS, DAYS, pathOf, parseLine, renameProject, add, list, close, verify, text, since };

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.19.0 — 2026-12-31
+
+Notes that are never left half written, and what a user of several sessions at once asked for.
+
+- **A command killed half way does not leave a cut note**: the new text is kept aside until it is written, and the next command that writes finishes it. The note stays the same file, with its creation date and rights.
+- **`brain keep-out`**: words that must not get out (a client, a project nobody knows yet, the names of the other workspaces). `brain commit` and `question export` stop at them, `board lint` and `brain check` say them, and `keep-out check` looks at a repo before a push: messages, authors, file names, text, tags, and the path of your home folder. The list stays on your machine.
+- **`brain live`**: what is live now, from `brain live add <component>@<version> --commit <sha> --cards "<card>"`; a session starts with what is live of its project; `live off` when something is not there any more.
+- **`brain number`**: numbers several sessions share. `take <series> --for "<card>"` gives the next one, and two sessions never get the same.
+- **`brain wrap "<card>"`**: what a card still misses before you leave it, with the command for each.
+- **`--file`** for `task`, `issue`, `question` and `switch add`: many at once, a line each, with `--dry-run`.
+- **`brain note replace "<note>" --old --new`**: only when the old text is there exactly once.
+- **`checkpoint --facts "<topic>=<text>"`** changes one topic and keeps the others. A text without a topic now replaces only what has none; `none` still clears everything, and `--facts-file` still replaces everything.
+- **`brain attention --for user|agent`**: what you decide apart from what an agent can go on with. New field `for` in the feed (still version 1).
+- **`question export --top <n>`**: a few questions at a time, the urgent ones first, then those about something still off, then the oldest.
+
 ## 0.18.0 — 2026-12-31
 
 From a week of use with several sessions at once.

@@ -56,6 +56,7 @@ The network part is asked at most every `remoteTtlHours` (default 6), so its ite
   "id": "3f9a1c0b7e21",
   "kind": "unpushed",
   "severity": "action",
+  "for": "user",
   "title": "app: 2 commits to push (main)",
   "detail": "main is 2 ahead of origin/main",
   "project": "app",
@@ -72,6 +73,7 @@ The network part is asked at most every `remoteTtlHours` (default 6), so its ite
 | `id` | string | identifies this item *episode* (see below); stable while the item stays in the queue |
 | `kind` | string | what it is (list below); a reader may group or pick icons by it, and must accept kinds it does not know |
 | `severity` | string | `"action"`: the user has something to do; `"info"`: worth knowing, nothing urgent. Treat an unknown value as `"info"` |
+| `for` | string, optional | `"user"`: only the user can decide or do it; `"agent"`: an agent session can go on with it. Missing in feeds written before 0.19.0: treat it as `"user"` |
 | `title` | string | one line, at most 200 characters, ready to show |
 | `detail` | string | more text, may be empty |
 | `project` | string or null | the project (repo) it belongs to, null for the workspace as a whole |

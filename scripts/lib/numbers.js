@@ -9,13 +9,19 @@ const tasks = require('./tasks');
 const { shortId } = require('./daily');
 
 const fail = (code, extra) => Object.assign(new Error(code), extra);
-const LINE = /^(.+) (\d+)(?:\s?[-\u2013\u2014]\s?(\d+))?$/;
+const LINE = /^(.+?) (\d+)(?:\s?[-\u2013\u2014]\s?(\d+))?$/;
 const lower = (s) => s.normalize('NFC').toLowerCase();
 const rangeOf = (a, b) => (a === b ? `${a}` : `${a}-${b}`);
 
+// A range as the plugin writes it. "map 11 to 30" and "map 30-11" are somebody's own way: read by a person, not guessed.
+function clear(text) {
+  const m = LINE.exec(text);
+  return m && !(m[3] !== undefined && Number(m[3]) < Number(m[2])) && !/ \d+ ?\D{1,4}$/.test(m[1]) ? m : null;
+}
+
 function entries(ctx) {
   return reg.list(ctx, 'numbers').flatMap((e) => {
-    const m = LINE.exec(e.text);
+    const m = clear(e.text);
     if (!m) return [];
     const from = Number(m[2]);
     return [{ ...e, series: m[1], from, to: m[3] === undefined ? from : Number(m[3]) }];
@@ -36,7 +42,7 @@ function odd(ctx) {
   if (!file) return [];
   return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => /^\s*[-*+] /.test(l) && !/^\s*[-*+] \[[xX]\]/.test(l)).filter((l) => {
     const e = reg.parseLine('numbers', l);
-    return !e || !LINE.test(e.text);
+    return !e || !clear(e.text);
   });
 }
 

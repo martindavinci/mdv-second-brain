@@ -12,7 +12,7 @@ const { isInside } = require('./lib/paths');
 const { resolveWorkspace, projectFor, projectDirs, projectCandidate } = require('./lib/resolve');
 const { projectName, parseYmd } = require('./lib/names');
 const { locate, folderConfigFile, LOCAL_VAULT } = require('./lib/locate');
-const { writeWhole, sweep } = require('./lib/files');
+const { writeWhole, lostOnes, sweep } = require('./lib/files');
 
 const usage = require('./lib/usage');
 
@@ -214,7 +214,7 @@ function allOrNone(ctx, fn) {
   try {
     return writes.undoable(ctx.vault, fn);
   } catch (e) {
-    e.message = ERRORS[e.message] ? e.message : `nothing added: ${e.message}`;
+    if (!ERRORS[e.message]) e.message = e.left ? `not all of it could be taken back, look at ${e.left.join(', ')}: ${e.message}` : `nothing added: ${e.message}`;
     throw e;
   }
 }
@@ -976,7 +976,11 @@ function cmdCheck(env, args) {
   const words = keepWords(env, ctx);
   let out0 = null;
   try {
-    if (words.length && git.available() && git.toplevel(env.cwd) && !isInside(env.cwd, ctx.vault)) out0 = require('./lib/keepout').inRepo(env.cwd, words);
+    if (words.length && git.available() && git.toplevel(env.cwd) && !isInside(env.cwd, ctx.vault)) out0 = require('./lib/keepout').inRepo(env.cwd, words, { quick: true });
+    if (out0 && out0.skipped) {
+      unchecked.push({ rule: 'keep-out', why: `not looked into: ${out0.skipped.join(', ')}` });
+      lines.push(notRead(out0.skipped));
+    }
   } catch (e) {
     unchecked.push({ rule: 'keep-out', why: e.message });
     lines.push(`keep-out: not checked (${e.message.split('\n')[0]})`);
@@ -1010,15 +1014,15 @@ function cmdKeepOut(env, sub, args) {
       if ('since' in flags) requireArg(str(flags.since), '--since <ref>');
       const words = keepWords(env, ctx);
       const r = keep.inRepo(path.resolve(env.cwd, args[0] || '.'), [...words, keep.homeMatcher(env.home || require('node:os').homedir())].filter(Boolean), { since: str(flags.since), everything: !!flags.all });
-      const looked = `${plural(r.commits, 'commit')}${flags.all ? ' (all)' : str(flags.since) ? ` after ${str(flags.since)}` : ' not pushed yet'} and what is not committed`;
+      const looked = `${plural(r.commits, 'commit')}${flags.all ? ' (all)' : str(flags.since) ? ` after ${str(flags.since)}` : ` not pushed yet${r.remote ? ` to ${r.remote}` : ''}`} and what is not committed`;
       const max = 40;
       out(env, r, [
         r.hits.length ? `${r.repo}: found ${plural(r.hits.length, 'place')} in ${looked}:` : `${r.repo}: nothing in ${looked}`,
         ...r.hits.slice(0, max).map((h) => `- "${h.word}" — ${h.where}${keep.placeOf(h) === h.where ? '' : ` ${keep.placeOf(h)}`}: ${h.text}`),
         ...(r.hits.length > max ? [`+${r.hits.length - max} more (--json)`] : []),
-        ...(r.hits.some((h) => h.tag) ? ['tags: one of these may be on the remote already, this cannot be told from here'] : []),
-        ...(r.skipped ? [`not read, too big: ${r.skipped.slice(0, 20).join(', ')}${r.skipped.length > 20 ? `, +${r.skipped.length - 20} more (--json)` : ''}`] : []),
-        ...(r.otherBranches ? [`not looked at: ${plural(r.otherBranches, 'commit')} of other local branches (--all takes them, with the whole history)`] : []),
+        ...(r.tagsUnsure ? ['the remote did not say which tags it has: some of these may be there already'] : []),
+        ...(r.skipped ? [notRead(r.skipped)] : []),
+        ...(r.otherBranches ? [`not looked at: ${plural(r.otherBranches, 'commit')} of other local branches or tags (--all takes them, with the whole history)`] : []),
         ...(words.length ? [] : ['no words in the list: only the home folder of this machine was looked for (brain keep-out add "<words>")']),
       ].join('\n'));
       return r.hits.length ? 5 : 0;
@@ -1032,8 +1036,8 @@ function cmdLive(env, sub, args) {
   const { flags } = env;
   noSwallowedFlag(flags);
   if (sub === 'off') {
-    const gone = live.off(ctx, requireArg(args.join(' '), 'component'), { on: str(flags.on), note: str(flags.note), project: str(flags.project) });
-    return out(env, gone, `not live any more: ${[...new Set(gone.map((e) => `${e.component}${e.on ? ` on ${e.on}` : ''}`))].join(', ')} (its lines stay in the note)`);
+    const gone = live.off(ctx, requireArg(args.join(' '), 'component'), { on: str(flags.on), note: str(flags.note), project: str(flags.project) || cwdProject(env, ws) });
+    return out(env, gone, `not live any more: ${[...new Set(gone.map((e) => `${e.component}${e.on ? ` on ${e.on}` : ''}${e.project ? ` (${e.project})` : ''}`))].join(', ')} (its lines stay in the note)`);
   }
   if (sub === 'add') {
     for (const f of ['commit', 'cards', 'on', 'note']) if (f in flags) requireArg(str(flags[f]), `--${f} value`);
@@ -1802,6 +1806,7 @@ function commitScope(env, ctx, repo, args) {
 
 // The words of `brain keep-out` for this vault, and where the files of a commit would add them.
 const keepWords = (env, ctx) => require('./lib/keepout').matchers(env.globalFile, { vault: ctx.vault, ws: ctx.ws, cfg: env.cfg });
+const notRead = (files) => `keep-out: not looked into (too big, or compressed): ${files.slice(0, 10).join(', ')}${files.length > 10 ? `, +${files.length - 10} more` : ''}`;
 function keptOut(env, ctx, repo, take) {
   const words = keepWords(env, ctx);
   return words.length && take.length ? require('./lib/keepout').inTree(git.toplevel(repo.repo), words, { only: new Set(take), vault: true }) : { hits: [], skipped: [] };
@@ -1839,7 +1844,8 @@ function commitPlan(env, args) {
     ...git.trackedPrivate(repo.repo, repo.pathspec).map((file) => ({ file, reason: 'private file tracked by git' })),
     ...secrets.map((h) => ({ file: h.file, line: h.line, reason: `secret (${h.kind})` })),
   ];
-  stops.push(...keptOut(env, ctx, repo, scope.take).hits.map((h) => ({ file: h.file, ...(h.line ? { line: h.line } : {}), reason: `keep-out "${h.word}"` })));
+  const kept = keptOut(env, ctx, repo, scope.take);
+  stops.push(...kept.hits.map((h) => ({ file: h.file, ...(h.line ? { line: h.line } : {}), reason: `keep-out "${h.word}"` })));
   const { files } = scope;
   const taken = files.filter((f) => f.action === 'take');
   const show = (f) => `${f.action === 'take' ? '+' : '-'} ${f.file} — ${WHY[f.reason]((f.sessions || []).join(', '))}`;
@@ -1848,6 +1854,7 @@ function commitPlan(env, args) {
     ...taken.map(show),
     ...files.filter((f) => f.action === 'leave').map(show),
     ...stops.map((s) => `the commit would stop: ${s.file}${s.line ? `:${s.line}` : ''} — ${s.reason}`),
+    ...(kept.skipped.length ? [notRead(kept.skipped)] : []),
     ...doubts.slice(0, 10).map((h) => `may hold a secret: ${h.file}:${h.line}`),
     ...(doubts.length ? ['look at them before the commit: a secret goes to secrets.local.md (brain secret set)'] : []),
     ...(upkeep.length ? [`the upkeep that comes first may change this list: ${upkeep.join(', ')} (brain index --plan)`] : []),
@@ -1881,14 +1888,17 @@ function cmdCommit(env, args) {
   const unsure = [];
   const hits = secrets.scanChanged(repo.repo, repo.pathspec, { only: new Set(scope.take), unsure });
   if (hits.length) throw new CliError(5, hits.map((h) => `secrets found: ${h.file}:${h.line} (${h.kind}) — move to secrets.local.md`).join('\n'));
+  let notSeen = [];
   if (!env.flags['allow-words']) {
-    const { hits: words } = keptOut(env, ctx, repo, scope.take);
+    const { hits: words, skipped } = keptOut(env, ctx, repo, scope.take);
+    notSeen = skipped;
     if (words.length) throw new CliError(5, ['nothing committed, words of brain keep-out in what is new:', ...words.slice(0, 20).map((h) => `- ${h.file}${h.line ? `:${h.line}` : ''} — "${h.word}"${h.line ? '' : ' in the name'}`), ...(words.length > 20 ? [`+${words.length - 20} more`] : []), 'write them another way; --allow-words only when the user says so'].join('\n'));
   }
   vault.applyGitConfig(env.cfg, name, repo.repo);
   const r = git.commitPath(repo.repo, repo.pathspec, msg.startsWith('brain:') ? msg : `brain: ${msg}`, { identity: commitIdentity(env.cfg, name, repo.repo), only: scope.only });
   state.keepFiles(ctx.vault, new Set(scope.left.map((l) => l.file.normalize('NFC'))));
   const lines = [r.committed ? `committed ${r.sha.slice(0, 10)}: ${plural(r.files, 'file')}${scope.left.length ? `, ${scope.left.length} left out` : ''}` : r.reason === 'no-changes' ? 'nothing to commit' : 'git unavailable'];
+  if (r.committed && notSeen.length) lines.push(notRead(notSeen));
   if (unsure.length) lines.push(...unsure.slice(0, 10).map((h) => `may hold a secret: ${h.file}:${h.line}`), 'look at them: a secret goes to secrets.local.md (brain secret set), and the user must know it is in the history of the vault');
   lines.push(...leftOutReport(scope.left));
   return out(env, { ...r, ...(scope.left.length ? { leftOut: scope.left } : {}), ...(unsure.length ? { doubts: unsure } : {}) }, lines.join('\n'));
@@ -2305,9 +2315,16 @@ function locked(env, fn, { track = !READS.has(env.sub) } = {}) {
     return fn();
   }
   return require('./lib/lock').withLock(v, () => {
+    const lost = lostOnes(v);
+    if (lost.length) env.stderr.write(`a command that died was writing a note that says something else now; its text is kept a month in the vault: ${lost.join(', ')}\n`);
     if (!sid || !track || env.readOnly) return fn();
     const w = writes.during(v, fn);
-    state.recordFiles(v, sid, w.files, env.now || new Date());
+    try {
+      state.recordFiles(v, sid, w.files, env.now || new Date());
+    } catch (e) {
+      // the first error is the one that tells
+      throw w.error || e;
+    }
     if (w.error) throw w.error;
     return w.value;
   });
@@ -2411,6 +2428,10 @@ const ERRORS = {
   'many-texts': (e) => new CliError(2, `there ${e.n} times, nothing written: "${e.query}" — give more of the text around it`),
   'keep-out-unreadable': (e) => new CliError(5, `${e.file} cannot be read: nothing is let through until it is fixed`),
   'not-live': (e) => new CliError(2, `"${e.component}" is not live${e.names.length ? `: there is ${e.names.join(', ')}` : ''}`),
+  'live-projects': (e) => new CliError(2, `"${e.component}" is live in ${e.projects.join(', ')}: say which with --project <p>`),
+  'not-utf8': (e) => new CliError(2, `${e.file} is not UTF-8: writing it would spoil its accented letters; save it as UTF-8 first (nothing written)`),
+  'keep-out-gone': (e) => new CliError(5, `this vault has words to keep out, and their list is not in ${e.file} any more: nothing is let through until it is back, or its words are added again (brain keep-out add "<words>")`),
+  'keep-out-star': (e) => new CliError(2, `"${e.word}": a * goes only at the end ("abc*" finds what begins with abc)`),
   'number-unread': (e) => new CliError(2, `a line of the numbers note cannot be read, and may hold a number of ${e.series}: "${e.line}" — write it as "- YYYY-MM-DD — ${e.series} 1-10 · for: what", or tick it`),
   'keep-out-short': (e) => new CliError(2, `"${e.word}" is too short: two letters or more`),
   'keep-out-none': (e) => new CliError(2, `not in the list: "${e.word}"`),

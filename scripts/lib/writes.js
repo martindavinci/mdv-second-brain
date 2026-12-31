@@ -18,8 +18,9 @@ function save(...files) {
       if (m.has(p)) continue;
       try {
         m.set(p, fs.readFileSync(p));
-      } catch {
-        m.set(p, null);
+      } catch (e) {
+        // not readable is not the same as not there: never taken away for that
+        m.set(p, e.code === 'ENOENT' ? null : undefined);
       }
     }
   }
@@ -88,15 +89,19 @@ function undoable(vault, fn) {
   const r = during(vault, fn);
   saving.delete(before);
   if (!r.error) return r.value;
+  const left = [];
   for (const [file, was] of before) {
     const rel = path.relative(vault, file);
     if (!isInside(file, vault) || rel.split(path.sep).some((s) => s.startsWith('.'))) continue;
     try {
-      if (was === null) fs.rmSync(file, { force: true });
-      else if (!fs.existsSync(file) || !fs.readFileSync(file).equals(was)) require('./files').writeWhole(file, was);
-    } catch {}
+      if (was === undefined) left.push(rel);
+      else if (was === null) fs.rmSync(file, { force: true });
+      else if (!fs.existsSync(file) || !fs.readFileSync(file).equals(was)) require('./files').putBack(file, was);
+    } catch {
+      left.push(rel);
+    }
   }
-  throw r.error;
+  throw Object.assign(r.error, left.length ? { left } : {});
 }
 
 module.exports = { undoable, during, noteMove };

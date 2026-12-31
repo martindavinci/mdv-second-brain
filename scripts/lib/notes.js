@@ -85,7 +85,9 @@ function edit(ctx, name, fn) {
   return lock.withLock(ctx.vault, () => {
     const file = resolve(ctx, name);
     claims.check(ctx.vault, file, ctx.agent, now);
-    const raw = fs.readFileSync(file, 'utf8');
+    const bytes = fs.readFileSync(file);
+    const raw = bytes.toString('utf8');
+    if (!Buffer.from(raw, 'utf8').equals(bytes)) throw Object.assign(new Error('not-utf8'), { file: path.relative(ctx.vault, file) });
     const lines = raw.split('\n');
     const result = fn(lines, layout(lines));
     let text = lines.join('\n');

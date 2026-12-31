@@ -68,7 +68,10 @@ function changeFacts(vault, sid, said, { whole = false } = {}) {
   return require('./lock').withLock(vault, () => {
     const facts = whole ? { general: said.join('\n').replace(/\r\n/g, '\n').trim().replace(/^none$/i, ''), topics: new Map() } : loadFacts(vault, sid);
     let fresh = true;
-    const parts = whole ? [] : said.map((x) => x.replace(/\r\n/g, '\n').trim()).flatMap((x) => (x.split('\n').every((l) => TOPIC.test(l)) ? x.split('\n') : [x]));
+    const parts = whole ? [] : said.map((x) => x.replace(/\r\n/g, '\n').trim()).flatMap((x) => {
+      const rows = x.split('\n').map((l) => l.replace(/^\s*[-*\u2022]\s+/, '').trim()).filter(Boolean);
+      return rows.length && rows.every((l) => TOPIC.test(l)) ? rows : [x];
+    });
     for (const x of parts) {
       const m = TOPIC.exec(x);
       if (m) {

@@ -43,6 +43,8 @@ function off(ctx, component, { on, note, project }) {
   const all = list(ctx, { project });
   const own = all.filter((e) => lower(e.component) === lower(component) && (on === undefined || lower(e.on) === lower(on)));
   if (!own.length) throw fail('not-live', { component, names: [...new Set(all.map((e) => e.component))] });
+  const projects = [...new Set(own.map((e) => e.project || 'no project'))];
+  if (projects.length > 1) throw fail('live-projects', { component, projects });
   for (const e of own) reg.close(ctx, 'live', `#${e.n}`, note);
   return own;
 }
